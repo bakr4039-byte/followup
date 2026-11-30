@@ -66,12 +66,13 @@ async function load(){
   const promise=Promise.all([
     db.doc('weekModes/'+key).get(),
     db.doc('config/subs-onsite-data').get(),
-    db.doc('config/subs-'+key).get()
-  ]).then(([m,o,sb])=>{
+    db.doc('config/subs-'+key).get(),
+    db.doc('config/subs-onsite-coverage-'+key).get()
+  ]).then(([m,o,sb,coverage])=>{
     if(uid!==account)return;
     week=key;
     modes=m.exists?{[key]:m.data()}:{};
-    onsite=o.exists?o.data():null;
+    onsite=o.exists?(root.OnsiteSchedule?.withCoverage(o.data(),coverage.data()?.days)||o.data()):null;
     const sv=sb.exists?sb.data():null;
     subs=sv?.map&&typeof sv.map==='object'?sv.map:{};
     lastLoaded=Date.now();
