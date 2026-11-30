@@ -115,7 +115,7 @@ function readinessHTML(){
   }else{
     entries+=row(day.missing==null?'جارٍ التحقق من الروابط':'حصص تحتاج رابطًا: '+day.missing.length,btn('schedule','فتح الجدول'));
     entries+=(day.missing||[]).map(item=>row(item.label,btn('lesson','إضافة الرابط',item.id))).join('');
-    entries+=row('فحص صلاحية الروابط وتكرارها',btn('quality','فحص الروابط'));
+    entries+=row('فحص الروابط وتعارض المعلمين وأعداد الحضور',btn('quality','فحص جودة البيانات'));
     entries+=row('الحصص الجارية: '+day.active.length,btn('schedule','عرض الحصص'));
     entries+=row(day.overdue==null?'جارٍ التحقق من الرصد':'حصص اليوم المنتهية بلا رصد: '+day.overdue,
       day.overdue?btn('report','عرض سجل الحصص'):'');
@@ -222,7 +222,7 @@ setInterval(schedule,60000);schedule();
       if (item.archivedAt) { closed.push({title,date:item.archivedAt}); continue; }
       const status = root.ACC.statusFor(item);
       if (status === 'sent') {
-        pending.push({title, owner:item.teacher || 'المعلم', step:'رد المعلم', since:item.releasedAt || item.createdAt || item.date});
+        pending.push({title, owner:item.teacher || 'المعلم', step:'رد المعلم', since:item.releasedAt || item.createdAt || item.date,due:item.replyDue});
       } else if (status === 'managerReply' || status === 'replied' || status === 'decided') {
         const step = status === 'managerReply' ? 'إفادة وتوقيع المدير' : status === 'decided' ? 'إغلاق المساءلة' : 'اعتماد القرار';
         pending.push({title,owner:'مدير المدرسة',step,since:item.decidedAt || item.managerSignedAt || item.replyAt || item.createdAt});
@@ -242,32 +242,121 @@ setInterval(schedule,60000);schedule();
     pending.sort((a,b) => (timestamp(a.since)?.getTime() || Infinity) - (timestamp(b.since)?.getTime() || Infinity));
     return {pending,closed};
   }
+  function dailyFilters(ui, report, closed, today) {
+    const form = node('form');
+    const date = node('input');
+    date.type='date'; date.max=today; date.value=today; date.required=true;
+    const group = node('select'), supervisor = node('select');
+    function label(text, field) {
+      const element=node('label',text+' ');
+      element.append(field);
+      return element;
+    }
+    const results=node('div');
+    const orderedOptions=(select, values, placeholder) => {
+      select.replaceChildren(new Option(placeholder,''));
+      for(const value of [...new Set(values)].sort((a,b)=>a.localeCompare(b,'ar')))select.add(new Option(value,value));
+    };
+    let request=0, data=null, loadedDate='';
+    const paint=()=>{
+      if(!data)return;
+      const rows=data.rows.filter(row=>(!group.value||row.group===group.value)&&(!supervisor.value||row.supervisor===supervisor.value));
+      const recorded=rows.filter(row=>row.recorded).length;
+      const details=node('p','الفصل: '+(group.value||'الكل')+' · المشرف: '+(supervisor.value||'الكل'));
+      results.replaceChildren(node('h2','ملخص نهاية الدوام · '+loadedDate),details);
+      if(data.mode==='remote'){
+        results.append(node('p','حصص عن بُعد: '+recorded+' مرصودة · '+(rows.length-recorded)+' لم تُرصد'));
+        if(rows.length)results.append(table(['الحصة','الفصل','المادة','المعلم','المشرف','الرصد'],
+          rows.map(row=>[row.period,row.group,row.subject,row.teacher,row.supervisor,row.status])));
+      }else{
+        results.append(node('p',data.mode==='onsite'?'دوام حضوري. سجل الحضور متاح في قسم حضور الطلاب.':'اليوم إجازة.'));
+      }
+      const finished=closed.filter(item=>dayOf(item.date)===loadedDate);
+      results.append(node('h3','الطلبات المدرسية المغلقة في هذا اليوم ('+finished.length+')'));
+      for(const item of finished)results.append(node('p',item.title+' · '+format(item.date)));
+    };
+    async function load(){
+      const turn=++request, selected=date.value;
+      data=null;group.disabled=true;supervisor.disabled=true;
+      results.replaceChildren(node('p','جارٍ تحميل سجل اليوم…'));
+      try{
+        const next=await F.dailyRecording(selected);
+        if(!ui.current()||turn!==request)return;
+        data=next;loadedDate=selected;
+        orderedOptions(group,next.rows.map(row=>row.group),'كل الفصول');
+        orderedOptions(supervisor,next.rows.map(row=>row.supervisor),'كل المشرفين');
+        group.disabled=supervisor.disabled=!next.rows.length;
+        paint();
+      }catch(error){
+        if(ui.current()&&turn===request)results.replaceChildren(node('p','تعذّر تحميل سجل هذا اليوم. أعد المحاولة.'));
+      }
+    }
+    form.append(label('التاريخ',date),label('الفصل',group),label('المشرف',supervisor),button('عرض التقرير',load));
+    date.onchange=()=>{if(date.validity.valid)load();};
+    form.onsubmit=event=>{event.preventDefault();if(date.validity.valid)load();};
+    group.onchange=supervisor.onchange=paint;
+    content.append(form);
+    report.append(results);
+    load();
+  }
+  const overdueHours = value => Number.isInteger(value) && value>=1 && value<=168 ? value : 24;
+  function deadlineControl(ui, hours, onChange) {
+    const area=node('details');
+    area.append(node('summary','مهلة متابعة الطلبات'));
+    const description=node('p','تُستخدم المهلة للطلبات التي لم يُحدد لها موعد رد.');
+    const form=node('form'), label=node('label','المهلة بالساعات ');
+    const input=node('input');
+    input.type='number';input.min='1';input.max='168';input.step='1';input.required=true;input.value=String(hours);
+    const save=node('button','حفظ المهلة'), status=node('p');
+    save.type='submit';status.setAttribute('role','status');
+    label.append(input);form.append(label,save,status);area.append(description,form);content.append(area);
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const owner=manager()?.uid, value=input.valueAsNumber;
+      if(!owner||!ui.current()||save.disabled||!form.checkValidity())return;
+      save.disabled=true;
+      try {
+        const store=db(),ref=store.doc('config/followup-deadlines'),audit=store.collection('activityLog').doc();
+        await store.runTransaction(async tx=>{
+          const previous=await tx.get(ref);
+          if(manager()?.uid!==owner)throw Error('تغيّر الحساب.');
+          if(previous.data()?.hours===value)return;
+          const at=firebase.firestore.FieldValue.serverTimestamp();
+          tx.set(ref,{hours:value,updatedAt:at,updatedBy:owner});
+          tx.set(audit,{at,uid:owner,section:'إعدادات المتابعة',action:'تعديل المهلة',target:value+' ساعة',path:ref.path});
+        });
+        if(ui.current()){onChange(value);status.textContent='تم حفظ المهلة.';}
+      }catch(error){if(ui.current())status.textContent='تعذّر حفظ المهلة.';}
+      finally{save.disabled=false;}
+    };
+  }
   async function showFollowup(daily) {
     const ui = open(daily ? 'ملخص نهاية الدوام' : 'متابعة الطلبات المعلقة');
     if (!ui) return;
     try {
-      const {pending,closed} = await followupRows();
+      const [{pending,closed},settings] = await Promise.all([
+        followupRows(),db().doc('config/followup-deadlines').get({source:'server'})
+      ]);
+      let hours=overdueHours(settings.data()?.hours);
       if (!ui.current()) return;
       const report = document.createElement('section');
       const today = dayOf(new Date());
-      if (daily) {
-        report.append(node('h2','ملخص نهاية الدوام · ' + today));
-        const tally = F.todayRecording();
-        report.append(node('p',tally ? 'حصص عن بُعد: ' + tally.recorded + ' مرصودة · ' + tally.pending + ' لم تُرصد' :
-          'رصد حصص اليوم غير متاح في العرض الحالي. اختر الأسبوع الحالي وتأكد من اكتمال تحميل السجل.'));
-        const finished = closed.filter(item => dayOf(item.date) === today);
-        report.append(node('h3','الطلبات المغلقة اليوم (' + finished.length + ')'));
-        for (const item of finished) report.append(node('p',item.title + ' · ' + format(item.date)));
-      }
-      const rows = pending.map(item => {
-        const since = timestamp(item.since);
-        const overdue = validDate(since) && Date.now() - since.getTime() >= 86400000;
-        return [item.title,item.owner,item.step,format(item.since),overdue?'مفتوح منذ ٢٤ ساعة أو أكثر':'قيد المتابعة'];
-      });
+      if (daily) dailyFilters(ui,report,closed,today);
       if (daily) report.append(node('h3','متابعة الدوام القادم'));
-      if (rows.length) report.append(table(['الطلب','المسؤول','الخطوة المتبقية','منذ','الحالة'],rows));
-      else report.append(node('p','لا توجد طلبات معلقة.'));
-      ui.status.textContent = 'الخطوات المعلقة: ' + rows.length;
+      const awaiting=node('div');
+      report.append(awaiting);
+      const paintPending=()=>{
+        const rows = pending.map(item => {
+          const since = timestamp(item.since);
+          const due = timestamp(item.due);
+          const overdue = validDate(due) ? dayOf(new Date()) > dayOf(due) : validDate(since) && Date.now() - since.getTime() >= hours*3600000;
+          return [item.title,item.owner,item.step,format(item.since),overdue?(validDate(due)?'تجاوز موعد الرد':'تجاوز المهلة المحددة'):'قيد المتابعة'];
+        });
+        awaiting.replaceChildren(rows.length ? table(['الطلب','المسؤول','الخطوة المتبقية','منذ','الحالة'],rows) : node('p','لا توجد طلبات معلقة.'));
+        ui.status.textContent = 'الخطوات المعلقة: '+rows.length;
+      };
+      if(!daily)deadlineControl(ui,hours,value=>{hours=value;paintPending();});
+      paintPending();
       content.append(report);
       if (daily) content.append(button('طباعة الملخص',() => {
         const print = report.cloneNode(true);
@@ -492,10 +581,10 @@ setInterval(schedule,60000);schedule();
     return ()=>dialog.open&&generation===turn&&F.state.role===-1;
   }
   function quality(){
-    if(!open('فحص روابط اليوم'))return;
+    if(!open('فحص جودة بيانات اليوم'))return;
     const issues=F.todayLinkQuality();
     if(!issues?.length){
-      content.append(node('p',issues?'لم تظهر روابط غير صالحة أو مشتركة في التوقيت نفسه.':'الفحص متاح بعد تحميل روابط اليوم عن بُعد.'));
+      content.append(node('p',issues?'لم تظهر ملاحظات في بيانات الحصص المتاحة للفحص.':'الفحص متاح بعد تحميل بيانات اليوم عن بُعد.'));
       return;
     }
     const list=node('ul');

@@ -101,6 +101,14 @@ service cloud.firestore {
     allow list: if request.query.limit <= 40 && receivesStaffNotifications();
     allow create: if validStaffNotification();
   }
+  match /staffNotifications/{messageId}/receipts/{uid} {
+    function ownsBroadcastReceipt() { return receivesStaffNotifications() && request.auth.uid == uid; }
+    allow get: if ownsBroadcastReceipt();
+    allow create: if ownsBroadcastReceipt() &&
+      exists(/databases/$(database)/documents/staffNotifications/$(messageId)) &&
+      request.resource.data.keys().hasOnly(['openedAt']) &&
+      request.resource.data.openedAt == request.time;
+  }
   match /staffInbox/{uid}/messages/{messageId} {
     allow get: if admin() || receivesStaffNotifications() && request.auth.uid == uid;
     allow list: if request.query.limit <= 40 && (admin() || receivesStaffNotifications() && request.auth.uid == uid);

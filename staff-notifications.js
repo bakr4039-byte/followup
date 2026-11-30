@@ -27,16 +27,21 @@
     if (!dialog.open) dialog.showModal();
   }
 
-  function openMessage(message, ref) {
-    if (ref && auth.currentUser) {
-      const owner = auth.currentUser.uid;
-      const receipt = ref.collection('receipts').doc('opened');
-      db.runTransaction(async transaction => {
-        if (auth.currentUser?.uid !== owner) return;
-        const saved = await transaction.get(receipt);
-        if (!saved.exists) transaction.set(receipt,{openedAt:firebase.firestore.FieldValue.serverTimestamp()});
-      }).catch(() => {});
-    }
+  function receiptFor(ref, uid, personal) {
+    return ref.collection('receipts').doc(personal ? 'opened' : uid);
+  }
+
+  async function markOpened(message, uid) {
+    const receipt = receiptFor(message.ref, uid, message.personal);
+    await db.runTransaction(async transaction => {
+      const saved = await transaction.get(receipt);
+      if (auth.currentUser?.uid !== uid) throw Error('Account changed');
+      if (!saved.exists) transaction.set(receipt,{openedAt:firebase.firestore.FieldValue.serverTimestamp()});
+    });
+  }
+
+  function openMessage(message, ref, personal = true) {
+    if (ref && auth.currentUser) markOpened({...message,ref,personal}, auth.currentUser.uid).catch(() => {});
     show(message.title);
     const body = document.createElement('p');
     body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere';
@@ -140,12 +145,34 @@
       report.append(title);
       const filter = document.createElement('fieldset');
       filter.innerHTML = '<legend>فلترة التقرير</legend><label>من <input type="date" name="from"></label> <label>إلى <input type="date" name="to"></label> <label>المنسوب <select name="recipient"><option value="">الكل</option></select></label> <label>النوع <select name="type"><option value="">الكل</option><option value="lesson">تنبيه حصة</option><option value="personal">خاص</option><option value="general">عام</option></select></label>';
+      if (!manager) {
+        filter.querySelector('[name=recipient]').parentElement.hidden = true;
+        const readLabel = document.createElement('label');
+        readLabel.textContent = 'الاطلاع ';
+        const readSelect = document.createElement('select');
+        readSelect.name = 'read';
+        readSelect.add(new Option('كل الرسائل',''));
+        readSelect.add(new Option('غير مقروءة','unread'));
+        readSelect.add(new Option('تم الاطلاع','read'));
+        readLabel.append(readSelect);
+        filter.append(readLabel);
+        // Limit concurrency while checking saved receipts across devices.
+        for (let offset = 0; offset < records.length; offset += 12) {
+          if (turn !== generation || !status.isConnected || !dialog.open) return;
+          await Promise.all(records.slice(offset,offset+12).map(async message => {
+            try {
+              message.read = (await receiptFor(message.ref,user.uid,message.personal).get({source:'server'})).exists;
+            } catch (error) { message.read = null; }
+          }));
+        }
+        if (turn !== generation || !status.isConnected || !dialog.open) return;
+      }
+      content.append(filter);
       if (manager) {
         const recipient = filter.querySelector('[name=recipient]');
         for (const name of [...new Set(records.map(item => item.recipient))].sort((a,b) => a.localeCompare(b,'ar'))) {
           recipient.add(new Option(name,name));
         }
-        content.append(filter);
       }
       const rows = [];
       for (const message of records) {
@@ -159,10 +186,28 @@
         const body = document.createElement('p');
         body.style.whiteSpace = 'pre-wrap';
         body.textContent = message.body;
-        entry.append(subject, details, body);
+        entry.append(subject, details);
         rows.push({entry,message});
         report.append(entry);
-        if (!manager && message.personal) entry.append(action('فتح الرسالة وتسجيل الاطلاع', () => openMessage(message,message.ref)));
+        if (manager) { entry.append(body); continue; }
+        const readStatus = document.createElement('p');
+        const paintRead = () => { readStatus.textContent = message.read === null ? 'حالة الاطلاع غير متاحة' : message.read ? 'تم الاطلاع' : 'غير مقروءة'; };
+        paintRead();
+        body.hidden = !message.read;
+        const open = action('فتح الرسالة وتسجيل الاطلاع', async () => {
+          body.hidden = false;
+          open.disabled = true;
+          try {
+            await markOpened(message,user.uid);
+            message.read = true;
+          } catch (error) { message.read = null; }
+          if (turn !== generation || !entry.isConnected) return;
+          paintRead();
+          open.disabled = message.read === true;
+          filtered();
+        });
+        open.hidden = message.read === true;
+        entry.append(readStatus,body,open);
       }
       const tableDate = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'});
       function filtered() {
@@ -170,6 +215,7 @@
         const {value:to} = filter.querySelector('[name=to]');
         const {value:recipient} = filter.querySelector('[name=recipient]');
         const {value:type} = filter.querySelector('[name=type]');
+        const read = filter.querySelector('[name=read]')?.value;
         let total = 0;
         for (const {entry,message} of rows) {
           const date = message.sentAt?.toDate();
@@ -177,13 +223,14 @@
           const key = parts ? ['year','month','day'].map(part => parts.find(item => item.type === part).value).join('-') : '';
           const category = message.lesson ? 'lesson' : message.personal ? 'personal' : 'general';
           entry.hidden = Boolean((from && (!key || key < from)) || (to && (!key || key > to)) ||
-            (recipient && message.recipient !== recipient) || (type && type !== category));
+            (recipient && message.recipient !== recipient) || (type && type !== category) ||
+            (read === 'read' && message.read !== true) || (read === 'unread' && message.read !== false));
           if (!entry.hidden) total++;
         }
         status.textContent = 'عدد الرسائل: ' + total;
       }
+      filter.addEventListener('change',filtered);
       if (manager) {
-        filter.addEventListener('change',filtered);
         content.append(action('طباعة النتائج الظاهرة', () => {
           const copy = report.cloneNode(true);
           copy.querySelectorAll('article[hidden]').forEach(row => row.remove());
@@ -472,14 +519,49 @@
     form.innerHTML = '<label>المستلم<select name="recipient" style="display:block;width:100%"><option value="">جميع المنسوبين</option></select></label>' +
       '<label>عنوان الإشعار<input name="title" required maxlength="120" style="display:block;width:100%"></label>' +
       '<label>نص الإشعار<textarea name="body" required maxlength="1000" rows="5" style="display:block;width:100%"></textarea></label>' +
-      '<button type="submit">إرسال الإشعار</button><p role="status"></p>';
+      '<button type="submit">إرسال الإشعار</button> <button type="button" data-save-draft>حفظ مسودة على هذا الجهاز</button><p role="status"></p>';
     content.append(form);
     const submit = form.querySelector('button');
     const status = form.querySelector('[role="status"]');
     const recipientField = form.elements.recipient;
-    loadRecipients(recipientField).catch(() => {
-      if (!status.textContent) status.textContent = 'تعذّر تحميل قائمة المنسوبين. يمكنك الإرسال للجميع.';
+    const draftKey = 'staff-notification-draft:' + user.uid;
+    let draft;
+    try { draft = JSON.parse(localStorage.getItem(draftKey) || 'null'); } catch (error) { draft = null; }
+    if (draft) {
+      form.elements.title.value = draft.title || '';
+      form.elements.body.value = draft.body || '';
+      status.textContent = 'تم استرجاع المسودة المحفوظة.';
+    }
+    let ready = !draft?.recipient;
+    submit.disabled = !ready;
+    loadRecipients(recipientField).then(() => {
+      if (draft?.recipient) {
+        recipientField.value = draft.recipient;
+        if (!recipientField.value) {
+          const unavailable = new Option('المستلم السابق غير متاح · اختر مستلمًا','unavailable',true,true);
+          unavailable.disabled = true;
+          recipientField.add(unavailable);
+        }
+        ready = true;
+        submit.disabled = false;
+      }
+    }).catch(() => {
+      status.textContent = draft?.recipient ? 'تعذّر التحقق من مستلم المسودة. افتح نافذة الإرسال مجددًا.' : 'تعذّر تحميل قائمة المنسوبين. يمكنك الإرسال للجميع.';
     });
+    const saveDraft = form.querySelector('[data-save-draft]');
+    saveDraft.onclick = () => {
+      if (auth.currentUser?.uid !== user.uid || !ready || recipientField.value === 'unavailable') return;
+      try {
+        localStorage.setItem(draftKey,JSON.stringify({
+          title:form.elements.title.value, body:form.elements.body.value, recipient:recipientField.value
+        }));
+        status.textContent = 'تم حفظ المسودة على هذا الجهاز.';
+      } catch (error) { status.textContent = 'تعذّر حفظ المسودة على هذا الجهاز.'; }
+    };
+    const clearDraft = () => {
+      try { localStorage.removeItem(draftKey); } catch(error) { /* Device storage is optional. */ }
+      saveDraft.disabled = true;
+    };
     // Reuse the same ID if a failed acknowledgement causes the manager to retry.
     let pending;
     form.onsubmit = async event => {
@@ -489,6 +571,10 @@
       const title = values.get('title').trim();
       const body = values.get('body').trim();
       const recipient = values.get('recipient');
+      if (!ready || recipient === 'unavailable') {
+        status.textContent = 'اختر مستلمًا متاحًا قبل الإرسال.';
+        return;
+      }
       if (!title || !body) {
         status.textContent = 'اكتب عنوان الإشعار ونصه.';
         return;
@@ -505,6 +591,7 @@
         form.elements.title.disabled = true;
         form.elements.body.disabled = true;
         recipientField.disabled = true;
+        clearDraft();
       } catch (error) {
         const saved = await pending.ref.get({source:'server'}).catch(() => null);
         if (saved?.exists && saved.data().sender === user.uid) {
@@ -512,6 +599,7 @@
           form.elements.title.disabled = true;
           form.elements.body.disabled = true;
           recipientField.disabled = true;
+          clearDraft();
         } else {
           status.textContent = 'تعذّر إرسال الإشعار. تحقق من الاتصال وصلاحية حساب المدير.';
           submit.disabled = false;
@@ -792,7 +880,7 @@
               try { localStorage.setItem(deliveredKey, JSON.stringify([...delivered].slice(-40))); }
               catch (error) { /* Device storage is optional. */ }
             },
-            open: () => openMessage(message, group === 'staff-inbox' ? entry.ref : null)
+            open: () => openMessage(message, entry.ref, group === 'staff-inbox')
           };
         }));
       }, () => {

@@ -264,7 +264,7 @@ const $=id=>document.getElementById(id);
 const LAST='school-last-section',SECTION_IDS=['vSchedule','vReport','vTeachers','vBoard','vStaff','vStudentAttendance','vAssignments','vCoordinatorPage','vSignatures','vAcc','vSchoolDuty','vSchoolSchedule','vTimetable'];
 const css=document.createElement('style');
 css.textContent='#schoolCrumb{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #dae5df;border-radius:14px;padding:10px 14px;margin:0 0 14px;font-size:14px;color:#4a5e58}#schoolCrumb b{color:#123e36;font-size:16px}#schoolCrumb button{font:inherit;border:1px solid #a5c5ba;background:#fff;border-radius:9px;padding:5px 12px;cursor:pointer;color:#123e36}#schoolCrumb[hidden],#schoolCrumb button[hidden]{display:none}'+
-  '.school-sidebar-search{margin:8px 14px 0;position:relative}.school-sidebar-search input{width:100%;box-sizing:border-box;border:1px solid #ffffff30;background:#ffffff12;color:#fff;border-radius:10px;padding:9px 12px;font:inherit;font-size:13px}.school-sidebar-search input::placeholder{color:#a9c4ba}.school-sidebar [data-search-hidden]{display:none!important}';
+  '.school-sidebar-search{margin:8px 14px 0;position:relative}.school-sidebar-search input{width:100%;box-sizing:border-box;border:1px solid #ffffff30;background:#ffffff12;color:#fff;border-radius:10px;padding:9px 12px;font:inherit;font-size:13px}.school-sidebar-search [role=status]{color:#c5dad2;font-size:12px;margin:5px 0}.school-sidebar-search input::placeholder{color:#a9c4ba}.school-sidebar [data-search-hidden]{display:none!important}';
 document.head.append(css);
 const sidebarLinks=()=>document.querySelector('.school-sidebar-links');
 const keyOf=b=>b.id||(b.dataset.workspaceKey?'k:'+b.dataset.workspaceKey:'');
@@ -286,20 +286,38 @@ function paintCrumb(){
   const back=crumb.querySelector('[data-crumb-back]'),can=!!(history.state&&history.state.schoolNav);if(back.hidden===can)back.hidden=!can;
 }
 let searchBox=null;
+const normalizeSearch=value=>String(value||'').normalize('NFKC').toLowerCase()
+  .replace(/[\u064b-\u065f\u0670ـ]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه');
+function filterSections(input,links){
+  const words=normalizeSearch(input.value).trim().split(/\s+/).filter(Boolean);
+  const searching=words.length>0;
+  for(const item of links.querySelectorAll('.school-nav-links button')){
+    const group=item.closest('.school-nav-group');
+    const title=group?.querySelector('.school-group-toggle')?.textContent||'';
+    const label=normalizeSearch(item.textContent+' '+title);
+    item.toggleAttribute('data-search-hidden',searching&&!words.every(word=>label.includes(word)));
+  }
+  let visible=0;
+  for(const group of links.querySelectorAll('.school-nav-group')){
+    const hits=[...group.querySelectorAll('.school-nav-links button')].filter(item=>!item.hidden&&!item.hasAttribute('data-search-hidden'));
+    visible+=hits.length;
+    group.toggleAttribute('data-search-hidden',searching&&!hits.length);
+    if(searching&&hits.length)group.dataset.schoolExpanded='true';
+    if(!searching)group.removeAttribute('data-school-expanded');
+  }
+  const message=searchBox.querySelector('[role=status]');
+  message.textContent=searching?(visible?'الأقسام المطابقة: '+visible:'لا توجد أقسام مطابقة ضمن صلاحيات حسابك.'):'';
+  message.hidden=!searching;
+  if(!searching)expandFor(activeButton());
+}
 function ensureSearch(){
   const side=$('schoolSidebar'),links=sidebarLinks();if(!side||!links||searchBox&&searchBox.isConnected)return;
   searchBox=document.createElement('div');searchBox.className='school-sidebar-search';searchBox.innerHTML='<input type="search" placeholder="ابحث عن قسم…" aria-label="البحث في أقسام المنصة">';
   links.before(searchBox);
-  searchBox.querySelector('input').addEventListener('input',e=>{
-    const q=e.target.value.trim();
-    for(const b of links.querySelectorAll('.school-nav-links button')){const hit=!q||b.textContent.includes(q);if(hit)b.removeAttribute('data-search-hidden');else b.setAttribute('data-search-hidden','')}
-    for(const g of document.querySelectorAll('.school-sidebar .school-nav-group')){
-      const any=[...g.querySelectorAll('.school-nav-links button')].some(b=>!b.hasAttribute('data-search-hidden')&&!b.hidden);
-      if(q){if(any){g.dataset.schoolExpanded='true';g.removeAttribute('data-search-hidden')}else g.setAttribute('data-search-hidden','')}
-      else{g.removeAttribute('data-search-hidden');if(g.dataset.schoolExpanded)g.removeAttribute('data-school-expanded')}
-    }
-    if(!q)expandFor(activeButton());
-  });
+  const status=document.createElement('p');
+  status.setAttribute('role','status');status.hidden=true;
+  searchBox.append(status);
+  searchBox.querySelector('input').addEventListener('input',event=>filterSections(event.target,links));
 }
 // The platform always opens on the home page after sign-in (the user asked not to reopen the last section).
 try{localStorage.removeItem(LAST)}catch(err){}
