@@ -344,7 +344,6 @@
   };
   // Teacher self-recording for onsite lessons. Teachers read published class name lists (classRosters: names only,
   // no phones or civil IDs) and may record their own lessons for today or yesterday; Firestore rules enforce both.
-  let teacherDraft=null;
   const localDayMode=(map,date)=>{
     const d=new Date(date+'T00:00:00Z'),weekday=d.getUTCDay();d.setUTCDate(d.getUTCDate()-weekday);
     const value=map[d.toISOString().slice(0,10)],base=typeof value==='string'?value:value&&value.mode;
@@ -361,8 +360,8 @@
       const list=rosters.docs.map(doc=>doc.data());
       if(!list.length){host.innerHTML='<p>لم تُنشر قوائم فصولك بعد. تواصل مع الإدارة.</p>';return;}
       const first=new Date(today()+'T00:00:00Z');first.setUTCDate(first.getUTCDate()-1);
-      host.innerHTML='<h3>رصد حضور حصتي (الأيام الحضورية)</h3><div class="sa-actions"><label>التاريخ<input type="date" id="saTDate" value="'+today()+'" min="'+first.toISOString().slice(0,10)+'" max="'+today()+'"></label>'+
-        '<label>الحصة<select id="saTLesson"></select></label><button type="button" id="saTOpen">فتح الرصد</button></div><p id="saTNote"></p><div id="saTEditor"></div>';
+      host.innerHTML='<h3>عرض حضور حصتي (الأيام الحضورية)</h3><div class="sa-actions"><label>التاريخ<input type="date" id="saTDate" value="'+today()+'" min="'+first.toISOString().slice(0,10)+'" max="'+today()+'"></label>'+
+        '<label>الحصة<select id="saTLesson"></select></label><button type="button" id="saTOpen">عرض السجل</button></div><p id="saTNote"></p><div id="saTEditor"></div>';
       let options=[];
       const fill=()=>{
         const date=$('saTDate').value,mode=localDayMode(map,date),weekday=new Date(date+'T00:00:00Z').getUTCDay();
@@ -372,7 +371,7 @@
         $('saTLesson').innerHTML=options.map((o,i)=>'<option value="'+i+'">الحصة '+escape(periods[o.lesson.period-1]||o.lesson.period)+' · '+escape(o.roster.classLabel)+' · '+escape(o.lesson.subject)+'</option>').join('');
         $('saTOpen').disabled=mode!=='onsite'||!options.length;
         $('saTNote').textContent=mode==='holiday'?'هذا اليوم إجازة.':mode==='remote'?'هذا اليوم عن بُعد، ويُرصد الحضور من فيوكلاس.':options.length?'':'لا توجد لك حصص حضورية في هذا اليوم.';
-        $('saTEditor').textContent='';teacherDraft=null;
+        $('saTEditor').textContent='';
       };
       $('saTDate').onchange=fill;fill();
       $('saTOpen').onclick=()=>{const o=options[Number($('saTLesson').value)];if(o&&!$('saTOpen').disabled)openTeacherLesson(o.roster,o.lesson,$('saTDate').value);};
@@ -381,35 +380,15 @@
   async function openTeacherLesson(roster,lesson,date){
     const box=$('saTEditor');box.textContent='جارٍ التحميل…';
     const ref=db.doc('studentAttendance/'+date+'_'+roster.classId+'_p'+lesson.period);
-    let old={};
-    try{old=(await ref.get()).data()||{};}catch(err){box.textContent='هذه الحصة رُصدت من حساب آخر، ولا يمكن تعديلها من حسابك.';return;}
-    const marks=new Map((old.students||[]).map(row=>[row.id,row.status]));
-    const draft=teacherDraft={ref,date,roster,lesson,revision:old.revision||0,students:(roster.students||[]).map(row=>({id:row.id,name:row.name,status:marks.get(row.id)||'unmarked',entry:''}))};
-    const paint=()=>{
-      const n=counts(draft.students);
+    try{
+      const data=(await ref.get()).data();
+      if($('saTEditor')!==box||$('saTDate')?.value!==date)return;
+      if(!data){box.textContent='لم يُسجَّل حضور هذه الحصة بعد.';return;}
+      const rows=data.students||[],n=counts(rows);
+      const labels={present:'حاضر',absent:'غائب',late:'متأخر',excused:'مستأذن'};
       box.innerHTML='<h4>'+escape(roster.classLabel+' · '+lesson.subject+' · '+date)+'</h4><p>حاضر '+n.present+' · غائب '+n.absent+' · غير مرصود '+n.unmarked+'</p>'+
-        '<div class="sa-actions"><button type="button" data-t-all="present">الكل حاضر</button></div><ul class="sa-tlist">'+
-        draft.students.map((row,i)=>'<li><span>'+escape(row.name)+'</span><button type="button" data-t-i="'+i+'" data-t-s="present" aria-pressed="'+(row.status==='present')+'">حاضر</button><button type="button" data-t-i="'+i+'" data-t-s="absent" aria-pressed="'+(row.status==='absent')+'">غائب</button></li>').join('')+
-        '</ul><button type="button" id="saTSave">حفظ الرصد</button>';
-    };
-    paint();
-    box.onclick=async event=>{
-      const control=event.target.closest('button');if(!control||teacherDraft!==draft)return;
-      if(control.dataset.tAll){draft.students.forEach(row=>{row.status='present';});paint();return;}
-      if(control.dataset.tI!==undefined){const row=draft.students[Number(control.dataset.tI)];row.status=row.status===control.dataset.tS?'unmarked':control.dataset.tS;paint();return;}
-      if(control.id!=='saTSave'||!draft.students.length)return;
-      control.disabled=true;
-      try{
-        const uid=auth.currentUser.uid;
-        await db.runTransaction(async tx=>{
-          const previous=await tx.get(draft.ref);
-          if((previous.data()?.revision||0)!==draft.revision)throw Error('تغيّر الرصد من جلسة أخرى. أعد فتح الحصة.');
-          tx.set(draft.ref,{date:draft.date,classId:roster.classId,classLabel:roster.classLabel,period:lesson.period,teacher:context.teacher,subject:lesson.subject,
-            students:draft.students.map(row=>({...row})),revision:draft.revision+1,updatedBy:uid,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
-        });
-        draft.revision++;paint();status('تم حفظ رصد الحصة.');
-      }catch(err){status(message(err));control.disabled=false;}
-    };
+        '<ul class="sa-tlist">'+rows.map(row=>'<li><span>'+escape(row.name)+'</span><span>'+escape(labels[row.status]||'غير مرصود')+'</span></li>').join('')+'</ul>';
+    }catch(err){box.textContent=message(err);}
   }
   function paintQuick(){
     const host=$('saQuick');
