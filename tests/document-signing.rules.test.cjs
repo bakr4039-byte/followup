@@ -92,3 +92,21 @@ test('original coordinator acknowledgements retain their recipient key and recor
  await assertFails(submit('staff0',{actorUid:'staff0'}));await assertFails(submit('admin',{signedBy:'assigned'}));await assertFails(submit('admin',{actorUid:'coordinator'}));await assertSucceeds(submit('admin'));
  await assertFails(submit('admin'));await assertSucceeds(getDocs(query(collection(db('coordinator'),'signDocuments'),where('targetKeys','array-contains',key))));
 });
+
+test('temporary reporting delegation expires in Firestore and cannot be extended by its holder',async()=>{
+  const owner=db('temp-reporter'),admin=db('admin');
+  await env.withSecurityRulesDisabled(async context=>{
+    await setDoc(doc(context.firestore(),'employeeProfiles/temp-reporter'),{active:true,name:'مشرف مؤقت'});
+  });
+  const path='personalTasks/temp-reporter';
+  const task={active:true,reports:true,responsibilities:[],monitorTeachers:[],updatedBy:'admin',updatedAt:serverTimestamp()};
+  const records=collection(owner,'recordWeeks/temporary-delegation/logs');
+  await assertSucceeds(setDoc(doc(admin,path),{...task,expiresAt:new Date(Date.now()+3600000)}));
+  await assertSucceeds(getDocs(records));
+  await assertFails(updateDoc(doc(owner,path),{expiresAt:null}));
+  await assertFails(setDoc(doc(admin,path),{...task,expiresAt:'tomorrow'}));
+  await assertSucceeds(setDoc(doc(admin,path),{...task,expiresAt:new Date(Date.now()-3600000)}));
+  await assertFails(getDocs(records));
+  await assertSucceeds(setDoc(doc(admin,path),task));
+  await assertSucceeds(getDocs(records));
+});
