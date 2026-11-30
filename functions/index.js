@@ -52,6 +52,7 @@ async function deliver(event, uid) {
   const active = new Map();
   let batch = [];
   let failures = 0;
+  const accepted = new Set();
 
   async function send(device) {
     const {uid: owner, endpoint, auth, p256dh, updatedAt} = device.data();
@@ -66,6 +67,7 @@ async function deliver(event, uid) {
         timeout: 8000,
         vapidDetails: keys
       });
+      accepted.add(owner);
     } catch (error) {
       if (error.statusCode === 404 || error.statusCode === 410) {
         await device.ref.delete({lastUpdateTime: device.updateTime}).catch(() => {});
@@ -83,6 +85,13 @@ async function deliver(event, uid) {
     }
   }
   await Promise.all(batch);
+  const receipts = db.bulkWriter();
+  let receiptFailures = 0;
+  const pending = [...accepted].map(owner=>receipts.set(event.data.ref.collection('pushDelivery').doc(owner),
+    {acceptedAt: FieldValue.serverTimestamp()}).catch(()=>{receiptFailures++;}));
+  await receipts.close();
+  await Promise.all(pending);
+  if(receiptFailures)console.warn('Staff push receipt writes failed', {count: receiptFailures});
   if (failures) console.warn('Staff push deliveries failed', {count: failures});
 }
 
