@@ -560,13 +560,10 @@
     const get = path => db.doc(path).get({source:'server'});
     const modes = await get('weekModes/' + week);
     const mode = root.WeekModes.dayMode({[week]:modes.data()}, week, weekday);
-    if (mode === 'holiday') return {classes:[], mode};
-    const schedule = await get(mode === 'onsite' ? 'config/subs-onsite-data' : 'config/subs-' + week);
+    if (mode !== 'remote') return {classes:[], mode};
+    const schedule = await get('config/subs-' + week);
     const data = schedule.data();
-    if (mode === 'onsite' && !Array.isArray(data?.lessons)) {
-      throw Error('جدول الحصص الحضورية غير متاح.');
-    }
-    const sessions = mode === 'onsite' ? timetable.onsiteSessions(data) : timetable.remoteSessions(root.__FUACC.S);
+    const sessions = timetable.remoteSessions(root.__FUACC.S);
     const classes = sessions.flatMap(session => {
       if (session.day !== weekday) return [];
       const classId = session.classIds[0];
