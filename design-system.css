@@ -165,3 +165,19 @@ canvas.as-pad,.acc-sign canvas{background-color:#fff;border:1.5px dashed var(--a
   .daily-task-list li > span:first-child { grid-column: 1 / -1; }
   .weekly-report-filters .filters { max-height: 42vh; overflow: auto; }
 }
+
+/* Readable labels and touch targets across staff views. */
+:root{--muted:#485f55}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--muted:#b5c8bf}}
+:root[data-theme="dark"]{--muted:#b5c8bf}
+.hd-kpi strong{font-size:clamp(1.7rem,5vw,2.4rem);line-height:1.1}
+#schoolSection-home .hd-todo button[data-ready-action="missing-batch"],
+#schoolSection-home .hd-todo button[data-ready-action="coverage"]{background:#126650;color:#fff;font-weight:700;min-height:44px}
+@media (pointer:coarse), (max-width:640px){
+  .school-sidebar-links button,.pwa-hint button,.nc-actions button,
+  .views button,.weeknav button,.weeknav select,.hd-todo button{min-height:44px}
+  .school-sidebar-links small,.hd-kpi small,.pwa-hint p{font-size:.875rem}
+  .pwa-hint{flex-wrap:wrap;max-width:calc(100% - 24px)}
+}
+
+:root[data-text-size="large"]{font-size:112.5%}

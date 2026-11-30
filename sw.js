@@ -1,25 +1,40 @@
-/* sw.js — lets the platform install as a phone app and open an offline notice.
-   Network first for everything: records always come live from Firebase, and the cache is only a fallback
-   for the page shell when there is no connection. Cross-origin requests (Firebase, Google) are never touched. */
-const CACHE='sahafa-shell-v2';
+/* Cache same-origin, versioned static assets. School data always comes from Firebase. */
+const CACHE='sahafa-shell-v3';
 const SHELL=['./offline.html','./design-system.css','./ui-polish.css','./assets/sahafa-school-logo.jpeg','./assets/icon-192.png'];
-self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).catch(()=>{}));self.skipWaiting()});
-self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
-self.addEventListener('fetch',e=>{
-  const req=e.request;
-  if(req.method!=='GET')return;
-  const url=new URL(req.url);
-  if(url.origin!==self.location.origin)return;
-  if(req.mode==='navigate'){
-    // no-store: an installed app always opens the latest published page, never a stale HTTP-cached copy.
-    e.respondWith(fetch(req,{cache:'no-store'}).catch(()=>caches.match('./offline.html')));
+self.addEventListener('install',event=>{
+  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting()));
+});
+self.addEventListener('activate',event=>{
+  event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>/^sahafa-shell-/.test(key)&&key!==CACHE)
+    .map(key=>caches.delete(key)))).then(()=>self.clients.claim()));
+});
+self.addEventListener('fetch',event=>{
+  const request=event.request, url=new URL(request.url), scope=new URL(self.registration.scope);
+  if(request.method!=='GET'||url.origin!==scope.origin||!url.pathname.startsWith(scope.pathname))return;
+  if(request.mode==='navigate'){
+    event.respondWith(fetch(request,{cache:'no-store'}).catch(()=>caches.match('./offline.html')));
     return;
   }
-  // no-cache: revalidate every file with the server (cheap 304 when unchanged) so updates show at once.
-  e.respondWith(fetch(req,{cache:'no-cache'}).then(res=>{
-    if(res.ok&&SHELL.some(p=>url.pathname.endsWith(p.slice(1)))){const copy=res.clone();caches.open(CACHE).then(c=>c.put(req,copy))}
-    return res;
-  }).catch(()=>caches.match(req)));
+  const staticFile=/\.(?:css|js|woff2|webp|png|jpe?g|svg)$/i.test(url.pathname);
+  if(!staticFile)return;
+  event.respondWith((async()=>{
+    const cache=await caches.open(CACHE);
+    const existing=await cache.match(request);
+    if(existing&&url.searchParams.has('v'))return existing;
+    try{
+      const response=await fetch(request,{cache:'no-cache'});
+      if(response.ok&&response.type==='basic'){
+        await cache.put(request,response.clone()).catch(()=>{});
+        const keys=await cache.keys();
+        const older=keys.filter(key=>{
+          const previous=new URL(key.url);
+          return previous.pathname===url.pathname&&previous.search!==url.search&&previous.searchParams.has('v');
+        });
+        await Promise.all(older.map(key=>cache.delete(key)));
+      }
+      return response;
+    }catch(error){return existing||Response.error();}
+  })());
 });
 
 self.addEventListener('notificationclick', event => {

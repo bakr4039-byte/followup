@@ -117,7 +117,7 @@
   function paintPermissionPrompt() {
     const signedIn = root.firebase?.apps?.length && root.firebase.auth().currentUser;
     let dismissed = false;
-    try { dismissed = sessionStorage.getItem(PROMPT_DISMISSED) === '1'; } catch (error) {}
+    try { dismissed = localStorage.getItem(PROMPT_DISMISSED) === '1'; } catch (error) {}
     if (!signedIn || dismissed || root.StaffPush?.enabled) {
       permissionPrompt?.remove();
       permissionPrompt = null;
@@ -140,10 +140,12 @@
     dismiss.style.marginInlineStart = '8px';
     dismiss.textContent = 'لاحقًا';
     dismiss.onclick = () => {
-      try { sessionStorage.setItem(PROMPT_DISMISSED, '1'); } catch (error) {}
+      try { localStorage.setItem(PROMPT_DISMISSED, '1'); } catch (error) {}
       permissionPrompt?.remove();
     };
     permissionPrompt.append(text, enable, dismiss);
+    const current=permissionPrompt;
+    root.setTimeout(()=>{if(current.isConnected)dismiss.click();},18000);
     const account = document.getElementById('account');
     (account || document.body).prepend(permissionPrompt);
   }

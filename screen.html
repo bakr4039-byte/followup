@@ -16,29 +16,41 @@ footer{display:flex;justify-content:space-between;align-items:center;padding:2vh
 <footer><span id="note">تُحدّث الإعلانات تلقائيًا</span><div class="dots" id="dots"></div></footer>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js" integrity="sha384-AQ3POAMqIhwS81FrUH95ekxqBZHeP5tG2JfEL3+7GuTtfRLWnrRh32UxwzM+//A9" crossorigin="anonymous"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check-compat.js" integrity="sha384-E3vxFxXu8FhW5kvqdQJ5Yf8ugrV7iCJP8jgnItRH2Rk8Q08cJzJGTi/oMC3FEp3j" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js" integrity="sha384-TnlRYaR4JYz/lpaGuaiU61PjNberSA4vjLjtF+oRC/IkohkJqnWxw5EmDSOt1vA1" crossorigin="anonymous"></script>
 <script src="app-check.js?v=20261013"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js" integrity="sha384-qn4Jh88HhJA8dplNQyGjOh9OGI4izVhrfj/qIFgaKcdgOE06pXqIKGlsCILZcLAC" crossorigin="anonymous"></script>
 <script>
 (function(){'use strict';
 var CONFIG={apiKey:"AIzaSyBkzpz7hLmQlnL5nODu3dpKZD_if71nOcY",authDomain:"alsahafa-followup.firebaseapp.com",projectId:"alsahafa-followup",storageBucket:"alsahafa-followup.firebasestorage.app",messagingSenderId:"652830562435",appId:"1:652830562435:web:1c1b529b5d6b57c944a3b6"};
 var $=function(id){return document.getElementById(id);};
-var TZ='Asia/Riyadh',list=[],idx=0;
+var TZ='Asia/Riyadh',list=[],idx=0,ready=false,stop=null,turn=0;
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function today(){var p=new Intl.DateTimeFormat('en',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());return ['year','month','day'].map(function(k){return p.find(function(x){return x.type===k;}).value;}).join('-');}
 function clock(){var d=new Date();$('time').textContent=new Intl.DateTimeFormat('ar-SA-u-nu-latn',{timeZone:TZ,hour:'2-digit',minute:'2-digit',hour12:true}).format(d);
   var h='';try{h=new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn',{timeZone:TZ,weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(d);}catch(e){}
   $('date').textContent=h+' — '+new Intl.DateTimeFormat('ar-u-nu-latn',{timeZone:TZ,day:'numeric',month:'long',year:'numeric'}).format(d)+' م';}
 function live(a){var t=today();return a.active!==false&&(!a.start||a.start<=t)&&(!a.end||a.end>=t);}
-function show(){var box=$('news'),cur=list.filter(live);
+function show(){if(!ready)return;var box=$('news'),cur=list.filter(live),now=turn;
   $('dots').innerHTML=cur.map(function(_,i){return '<i class="'+(i===idx%Math.max(cur.length,1)?'on':'')+'"></i>';}).join('');
   if(!cur.length){box.innerHTML='<p class="empty">لا توجد إعلانات حالية — نتمنى لكم يومًا دراسيًا موفقًا</p>';return;}
   var a=cur[idx%cur.length];box.classList.add('fade');
-  setTimeout(function(){box.innerHTML='<h2>'+esc(a.title)+'</h2><p>'+esc(a.body)+'</p>';box.classList.remove('fade');},400);}
+  setTimeout(function(){if(now!==turn)return;box.innerHTML='<h2>'+esc(a.title)+'</h2><p>'+esc(a.body)+'</p>';box.classList.remove('fade');},400);}
 clock();setInterval(clock,1000);
 try{var app=firebase.initializeApp(CONFIG);window.FollowupAppCheck.activate(app);
-  firebase.firestore().collection('announcements').where('audience','==','screen').onSnapshot(function(s){
-    list=s.docs.map(function(d){return d.data();}).sort(function(a,b){return String(b.start||'').localeCompare(String(a.start||''));});idx=0;show();
-  },function(){$('note').textContent='تعذّر تحميل الإعلانات — تحقق من الاتصال';});
+  firebase.auth().onAuthStateChanged(function(user){
+    turn++;ready=false;list=[];if(stop)stop();stop=null;$('dots').replaceChildren();
+    $('news').classList.remove('fade');
+    if(!user||user.isAnonymous){
+      $('news').innerHTML='<p class="empty">سجّل الدخول بحساب المدرسة ثم أعد فتح شاشة الإعلانات.</p>';
+      return;
+    }
+    var current=turn;
+    $('news').textContent='جارٍ تحميل الإعلانات…';
+    stop=firebase.firestore().collection('announcements').where('audience','==','screen').onSnapshot(function(s){
+      if(current!==turn)return;
+      ready=true;list=s.docs.map(function(d){return d.data();}).sort(function(a,b){return String(b.start||'').localeCompare(String(a.start||''));});idx=0;show();
+    },function(){if(current===turn){ready=false;$('news').textContent='تعذّر تحميل الإعلانات. تحقق من الاتصال وصلاحية الحساب.';}});
+  });
 }catch(e){$('note').textContent='تعذّر تشغيل الشاشة';}
 setInterval(function(){idx++;show();},12000);
 setInterval(function(){location.reload();},6*3600*1000);
