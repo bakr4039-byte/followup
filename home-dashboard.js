@@ -58,7 +58,7 @@ function ensure(){
       return;
     }
     const operation=e.target.closest('[data-operation]');
-    if(operation){const id=operation.dataset.operation;if(['followup','daily','readiness'].includes(id))root.ManagerOperations?.[id]?.();return}
+    if(operation){const id=operation.dataset.operation;if(['followup','daily','readiness','personnel','accountAudit','scheduleAudit','scheduleEdition'].includes(id))root.ManagerOperations?.[id]?.();return}
     const reminder=e.target.closest('[data-remind]');
     if(reminder){root.ManagerOperations?.remindLesson(reminder.dataset.remind);return}
     const overdue=e.target.closest('[data-overdue]');
@@ -91,7 +91,11 @@ function todo(){
 const OPERATIONS = [
   ['followup','متابعة الطلبات المعلقة'],
   ['daily','ملخص نهاية الدوام'],
-  ['readiness','جاهزية إشعارات الأجهزة']
+  ['readiness','جاهزية إشعارات الأجهزة'],
+  ['personnel','ملف المنسوب'],
+  ['accountAudit','تدقيق الحسابات والجداول'],
+  ['scheduleAudit','سجل تغييرات الجدول'],
+  ['scheduleEdition','إصدارات الجدول المعتمدة']
 ];
 function homeButton(show){
   const links=document.querySelector('.school-sidebar-links');if(!links)return;
@@ -468,7 +472,159 @@ setInterval(schedule,60000);schedule();
     } catch (error) { if (ui.current()) ui.status.textContent = 'تعذّر تحميل حساب المسؤول عن هذه الحصة.'; }
   }
 
-  root.ManagerOperations = {remindLesson, followup:() => showFollowup(false), daily:() => showFollowup(true), readiness:showReadiness};
+  async function recordsForPersonnel(){
+    const [teacher,employee,phoneDoc,onsite]=await Promise.all([get('teacherProfiles'),get('employeeProfiles'),
+      db().doc('config/phones').get({source:'server'}),F.personnelSchedule()]);
+    const phones=phoneDoc.data()?.phones||{};
+    const accounts=new Map();
+    for(const snap of [teacher,employee])for(const item of snap.docs){
+      const data=item.data(),existing=accounts.get(item.id)||{};
+      accounts.set(item.id,{...existing,...data,uid:item.id,name:profileName(data)||existing.name||'حساب بلا اسم',
+        scheduleName:data.scheduleName||existing.scheduleName,disabled:data.loginDisabled===true||existing.disabled===true,
+        active:data.active===true||existing.active===true});
+    }
+    return {accounts:[...accounts.values()],phones,onsite};
+  }
+  async function accountAudit(){
+    const ui=open('تدقيق الحسابات والجداول');
+    if(!ui)return;
+    try{
+      const {accounts,phones,onsite}=await recordsForPersonnel();
+      if(!ui.current())return;
+      const rows=[], numberOwners=new Map();
+      const roster=new Set(onsite.map(row=>row.teacher));
+      const active=account=>account.active&&!account.disabled;
+      for(const name of roster){
+        const all=accounts.filter(account=>account.scheduleName===name);
+        if(all.filter(active).length!==1)rows.push([name,all.some(active)?'أكثر من حساب نشط مطابق':all.length?'الحساب غير نشط أو معطّل':'اسم في الجدول دون حساب مطابق']);
+      }
+      for(const account of accounts){
+        if(active(account)&&account.scheduleName&&!roster.has(account.scheduleName))rows.push([account.name,'اسم الجدول غير موجود في الحصص']);
+        if(!active(account))continue;
+        const digits=String(account.phone||account.mobile||phones[account.scheduleName]||phones[account.name]||'').replace(/\D/g,'')
+          .replace(/^(00966|966|0)(?=5\d{8}$)/,'');
+        if(!/^5\d{8}$/.test(digits))continue;
+        if(!numberOwners.has(digits))numberOwners.set(digits,[]);
+        numberOwners.get(digits).push(account.name);
+      }
+      for(const [digits,names] of numberOwners)if(names.length>1)rows.push([names.join('، '),'رقم جوال مكرر ينتهي بـ '+digits.slice(-4)]);
+      for(const duty of F.todayReadiness()?.duties?.assignments||[]){
+        const match=accounts.filter(account=>[account.name,account.scheduleName].includes(duty.name));
+        if(match.length&&!match.some(active))rows.push([duty.name,'مناوبة مرتبطة بحساب غير نشط: '+duty.label]);
+      }
+      ui.status.textContent=rows.length?'نتائج تحتاج مراجعة: '+rows.length:'لم تظهر مشكلات مطابقة في البيانات المتاحة.';
+      if(rows.length)content.append(table(['المنسوب أو اسم الجدول','الملاحظة'],rows));
+    }catch(error){if(ui.current())ui.status.textContent='تعذّر تدقيق الحسابات والجداول.';}
+  }
+  async function personnel(){
+    const ui=open('ملف المنسوب');
+    if(!ui)return;
+    try{
+      const [{accounts,phones,onsite},assignments,accountability,signatures]=await Promise.all([
+        recordsForPersonnel(),get('assignments'),get('accountability'),get('signDocuments')
+      ]);
+      if(!ui.current())return;
+      const select=node('select'), detail=node('div'), label=node('label','اختر المنسوب ');
+      select.add(new Option('اختر المنسوب',''));
+      accounts.sort((a,b)=>a.name.localeCompare(b.name,'ar')).forEach(person=>select.add(new Option(person.name,person.uid)));
+      label.append(select);
+      ui.status.textContent='يعرض الملف البيانات المرتبطة بالحساب أو باسم الجدول المعتمد.';
+      content.append(label,detail);
+      select.onchange=async()=>{
+        detail.replaceChildren();
+        const uid=select.value, person=accounts.find(account=>account.uid===uid);
+        if(!person)return;
+        const names=new Set([person.name,person.scheduleName].filter(Boolean));
+        const fields=[['الاسم',person.name],['اسم الجدول',person.scheduleName||'—'],['التخصص',person.specialty||person.subject||'—'],
+          ['الجوال',person.phone||person.mobile||phones[person.scheduleName]||phones[person.name]||'—'],['الحالة',person.active&&!person.disabled?'نشط':'غير نشط']];
+        detail.append(table(['البيان','القيمة'],fields));
+        const rows=onsite.filter(row=>names.has(row.teacher));
+        const duty=(F.todayReadiness()?.duties?.assignments||[]).filter(item=>names.has(item.name));
+        const tasks=assignments.docs.map(doc=>doc.data()).filter(item=>item.targets?.[uid]||names.has(item.ownerName));
+        const reviews=accountability.docs.map(doc=>doc.data()).filter(item=>names.has(item.teacher)&&item.status!=='deleted');
+        const documents=signatures.docs.filter(doc=>Object.values(doc.data().targets||{}).some(item=>names.has(item.name)));
+        for(const [title,values] of [['الحصص في الجدول',rows.map(row=>row.label)],
+          ['مناوبات اليوم',duty.map(item=>item.label)],['التكليفات',tasks.map(item=>item.title)],
+          ['المساءلات',reviews.map(item=>[item.subject||item.kind||'مساءلة',item.date].filter(Boolean).join(' · '))]]){
+          detail.append(node('h3',title),node('p',values.join('، ')||'لا توجد سجلات مطابقة.'));
+        }
+        const history=node('section');
+        history.append(node('h3','توقيعات الاطلاع'),node('p','جارٍ قراءة حالات التوقيع…'));
+        detail.append(history);
+        const signed=[];
+        for(let offset=0;offset<documents.length;offset+=8){
+          if(!ui.current()||select.value!==uid)return;
+          signed.push(...await Promise.all(documents.slice(offset,offset+8).map(async doc=>{
+            const keys=Object.entries(doc.data().targets||{}).filter(([,target])=>names.has(target.name)).map(([key])=>key);
+            try{
+              const receipts=await Promise.all(keys.map(key=>doc.ref.collection('receipts').doc(key).get({source:'server'})));
+              return [doc.data().title,receipts.some(receipt=>receipt.exists)?'تم تسجيل التوقيع':'بانتظار التوقيع'];
+            }catch(error){return [doc.data().title,'تعذّر التحقق'];}
+          })));
+        }
+        if(ui.current()&&select.value===uid)history.replaceChildren(node('h3','توقيعات الاطلاع'),
+          signed.length?table(['المستند','الحالة'],signed):node('p','لا توجد مستندات مطابقة.'));
+      };
+    }catch(error){if(ui.current())ui.status.textContent='تعذّر تحميل بيانات المنسوبين.';}
+  }
+  async function scheduleAudit(){
+    const ui=open('سجل تغييرات الجدول والإسناد');
+    if(!ui)return;
+    try{
+      const field=firebase.firestore.FieldPath.documentId();
+      const snapshot=await db().collection('config').orderBy(field,'desc')
+        .startAt('schedule-audit-\uf8ff').endAt('schedule-audit-').limit(100).get({source:'server'});
+      if(!ui.current())return;
+      const modes={remote:'عن بُعد',onsite:'حضوري',holiday:'إجازة'};
+      const translate=text=>String(text).split('، ').map(value=>modes[value]||value).join('، ');
+      const rows=snapshot.docs.map(doc=>doc.data()).map(entry=>[format(entry.at),entry.actorName,entry.section,entry.label,translate(entry.before),translate(entry.after)]);
+      ui.status.textContent=rows.length?'آخر '+rows.length+' تعديل مسجّل للجدول والإسناد.':'لا توجد تغييرات مسجّلة بعد.';
+      if(rows.length)content.append(table(['التاريخ','المنفّذ','القسم','البيان','قبل','بعد'],rows));
+    }catch(error){if(ui.current())ui.status.textContent='تعذّر تحميل سجل التغييرات.';}
+  }
+  async function scheduleEdition(){
+    const ui=open('إصدارات الجدول المعتمدة');
+    if(!ui)return;
+    try{
+      const plan=await F.scheduleEdition();
+      if(!ui.current())return;
+      const modes={remote:'عن بُعد',onsite:'حضوري',holiday:'إجازة'};
+      const names=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس'];
+      function comparison(old,current,title){
+        const rows=[];
+        const rowText=row=>row?[row.teacher,row.subject,row.range,row.status].filter(Boolean).join(' · '):'—';
+        current.days.forEach((mode,index)=>{
+          const previous=old?.days?.[index];
+          if(previous!==mode)rows.push([names[index],modes[previous]||'—',modes[mode]]);
+        });
+        for(const id of new Set([...Object.keys(old?.rows||{}),...Object.keys(current.rows)])){
+          const before=old?.rows?.[id],after=current.rows[id];
+          if(JSON.stringify(before)!==JSON.stringify(after))rows.push([(after||before).info,rowText(before),rowText(after)]);
+        }
+        const details=node('details');details.append(node('summary',title+' · '+rows.length+' فرق'));
+        if(rows.length)details.append(table(['اليوم أو الحصة','قبل','بعد'],rows));
+        return details;
+      }
+      ui.status.textContent='الأسبوع '+plan.week+' · '+(plan.current?'الإصدار '+plan.current.number+' · '+format(plan.current.at):'لم يُعتمد إصدار بعد.');
+      if(plan.current&&plan.previous)content.append(comparison(plan.previous.snapshot,plan.current.snapshot,'مقارنة الإصدار المعتمد بسابقه'));
+      const preview=comparison(plan.current?.snapshot,plan.draft,'معاينة الجدول الحالي قبل الاعتماد');
+      preview.open=true;content.append(preview);
+      const publish=button('اعتماد إصدار الجدول الحالي',async()=>{
+        if(!ui.current()||publish.disabled)return;
+        publish.disabled=true;
+        try{
+          if(!await root.UIKit.confirm('اعتماد نسخة مرجعية من جدول الأسبوع '+plan.week+'؟',{ok:'اعتماد'}))return;
+          if(!ui.current())return;
+          await F.publishScheduleEdition(plan);
+          if(ui.current())await scheduleEdition();
+        }catch(error){if(ui.current())ui.status.textContent=error.message||'تعذّر اعتماد الإصدار.';}
+        finally{publish.disabled=false;}
+      });
+      publish.disabled=Boolean(plan.current&&JSON.stringify(plan.current.snapshot)===JSON.stringify(plan.draft));
+      content.append(publish);
+    }catch(error){if(ui.current())ui.status.textContent='تعذّر تحميل إصدارات الجدول.';}
+  }
+  root.ManagerOperations = {remindLesson, followup:() => showFollowup(false), daily:() => showFollowup(true), readiness:showReadiness,personnel,accountAudit,scheduleAudit,scheduleEdition};
   root.firebase?.auth().onAuthStateChanged(() => {
     request++;
     if (dialog?.open) dialog.close();

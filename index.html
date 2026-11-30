@@ -886,6 +886,12 @@ function onlineWeek(w=state.week,day){return weekModesReady&&WeekModes.remote(we
 function isHol(day,w=state.week){return weekModesReady&&WeekModes.dayMode(weekModes,w,day)==='holiday'}
 function onlineLessons(w=state.week){return weekModesReady?S.filter(s=>onlineWeek(w,s.day)):[]}
 function paintWeekMode(){const el=$('weekMode');if(!el)return;{const wb=$('holidayWeekBtn'),db=$('holidayDayBtn');if(wb&&db){const admin=state.role===-1,busy=!weekModesReady||weekModeSaving,wh=weekModesReady&&WeekModes.holiday(weekModes,state.week),dh=isHol(state.day);wb.hidden=db.hidden=!admin;wb.disabled=db.disabled=busy;wb.setAttribute('aria-pressed',String(wh));db.setAttribute('aria-pressed',String(dh));wb.textContent=wh?'↩ إلغاء إجازة الأسبوع':'🌴 إجازة الأسبوع';db.textContent=dh?'↩ إلغاء إجازة '+DAYS[state.day].n:'🌴 إجازة '+DAYS[state.day].n;}}$('weekModeLabel').hidden=state.role!==-1;el.value=WeekModes.summary(weekModes,state.week);el.disabled=!weekModesReady||weekModeSaving;$('vSubs').hidden=state.role!==-1||!onlineWeek(state.week,state.day);$('dayModesPanel').hidden=state.role!==-1;if(state.role===-1)$('dayModeChoices').innerHTML=DAYS.map((d,i)=>'<label style="display:grid;gap:5px;min-width:130px">'+d.n+' · '+d.h+'<select data-mode-day="'+i+'" aria-label="نوع دوام '+d.n+'" '+(!weekModesReady||weekModeSaving?'disabled':'')+'><option value="remote" '+(WeekModes.dayMode(weekModes,state.week,i)==='remote'?'selected':'')+'>عن بُعد</option><option value="onsite" '+(WeekModes.dayMode(weekModes,state.week,i)==='onsite'?'selected':'')+'>حضوري</option><option value="holiday" '+(isHol(i)?'selected':'')+'>إجازة</option></select></label>').join('');$('sups').hidden=!onlineWeek(state.week,state.day);const onsite=DAYS.filter((d,i)=>WeekModes.dayMode(weekModes,state.week,i)==='onsite'),hol=DAYS.filter((d,i)=>isHol(i));$('dayModesNotice').textContent=weekModesReady?(onsite.length||hol.length?[onsite.length?'أيام حضورية مستبعدة من متابعة عن بُعد: '+onsite.map(d=>d.n).join('، '):'',hol.length?'أيام إجازة لا تُحتسب في التقارير: '+hol.map(d=>d.n).join('، '):''].filter(Boolean).join(' · '):'جميع أيام الأسبوع عن بُعد'):'';}
+function writeScheduleAudit(tx,db,user,section,label,before,after){
+  const id=db.collection('config').doc().id;
+  const ref=db.doc('config/schedule-audit-'+Date.now()+'-'+id);
+  tx.set(ref,{section,label,before,after,actor:user.uid,actorName:String(roleName(-1)||'مدير المدرسة'),
+    at:firebase.firestore.FieldValue.serverTimestamp()});
+}
 async function previewDayModeNotice(changes){
   if(!changes.length)return null;
   const body=changes.map(({date,before,after})=>date+' · '+modeTitles[before]+' ← '+modeTitles[after]).join('\n');
@@ -920,6 +926,8 @@ async function saveDayMode(day,mode){
       const data=day==null?{mode,days:{}}:{mode:old.mode||'remote',days:{...(old.days||{}),[String(day)]:mode}};
       tx.set(ref,{...data,updatedBy:user.uid,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
       addDayModeNotice(tx,message,notice,user);
+      if(previousModes.some(previous=>previous!==mode))writeScheduleAudit(tx,firebase.firestore(),user,'نوع الدوام',wk,
+        previousModes.join('، '),days.map(()=>mode).join('، '));
     });
     toast(day==null?'تم تطبيق نوع الدوام على جميع أيام الأسبوع':'تم حفظ نوع دوام '+DAYS[day].n);
   }catch(error){toast(error.code?'تعذّر حفظ نوع الدوام':error.message||'تعذّر حفظ نوع الدوام');}
@@ -1448,6 +1456,62 @@ window.__FUACC.checkRemoteReadiness = async (week,days) => {
    return {date:addDays(week,day),issues};
  });
 };
+async function buildScheduleEdition(db,week,read){
+ const [modes,sub,onsite,coverage]=await Promise.all([
+   read(db.doc('weekModes/'+week)),read(db.doc(subsDoc(week))),
+   read(db.doc('config/subs-onsite-data')),read(db.doc('config/subs-onsite-coverage-'+week))
+ ]);
+ const currentModes={[week]:modes.data()},settings=sub.data()||{};
+ const rows={};
+ const days=Array.from({length:5},(_,day)=>WeekModes.dayMode(currentModes,week,day));
+ for(const lesson of S.filter(row=>days[row.day]==='remote')){
+   const range=SchoolTimetable.validRange(settings.times?.[lesson.id])?settings.times[lesson.id]:SLOTS[lesson.slot].slice(1);
+   rows['remote:'+lesson.id]={
+     info:DAYS[lesson.day].n+' · '+CLS[lesson.cls]+' · '+lesson.label,status:'عن بُعد',
+     teacher:effT(lesson,settings.map||{})||'',subject:lesson.subj,range:range.join(' – ')
+   };
+ }
+ const data=onsite.data(), assignments=coverage.data()?.days||{};
+ for(const lesson of (data?.lessons||[]).filter(row=>days[row.day]==='onsite')){
+   const id=lesson.classId+'-d'+lesson.day+'-p'+lesson.period;
+   rows['onsite:'+id]={info:DAYS[lesson.day].n+' · '+OnsiteSchedule.classLabel(data,lesson.classId)+' · الحصة '+lesson.period,
+     status:'حضوري',teacher:assignments[lesson.day]?.assignments?.[id]||lesson.scheduleName||lesson.teacher||'',
+     subject:lesson.subject||'',range:SchoolTimetable.periodTime('onsite',lesson.period,lesson.classId)||''};
+ }
+ return {days,rows};
+}
+window.__FUACC.scheduleEdition = async ()=>{
+ const actor=firebase.auth().currentUser,week=state.week;
+ if(state.role!==-1||!actor)throw Error('متاح للمدير فقط.');
+ const db=firebase.firestore(), read=ref=>ref.get({source:'server'});
+ const [draft,version]=await Promise.all([buildScheduleEdition(db,week,read),read(db.doc('config/schedule-publication-'+week))]);
+ if(state.role!==-1||firebase.auth().currentUser?.uid!==actor.uid||state.week!==week)throw Error('تغيّر الأسبوع أو الحساب.');
+ return {week,draft,current:version.data()?.current||null,previous:version.data()?.previous||null};
+};
+window.__FUACC.publishScheduleEdition = async plan=>{
+ const actor=firebase.auth().currentUser;
+ if(state.role!==-1||!actor||state.week!==plan.week)throw Error('تغيّر الأسبوع أو الحساب.');
+ const db=firebase.firestore(),ref=db.doc('config/schedule-publication-'+plan.week);
+ await db.runTransaction(async tx=>{
+   const [version,draft]=await Promise.all([tx.get(ref),buildScheduleEdition(db,plan.week,target=>tx.get(target))]);
+   if(state.role!==-1||firebase.auth().currentUser?.uid!==actor.uid||state.week!==plan.week)throw Error('تغيّر الأسبوع أو الحساب.');
+   const previous=version.data()?.current||null;
+   if((previous?.number||0)!==(plan.current?.number||0)||JSON.stringify(draft)!==JSON.stringify(plan.draft))throw Error('تغيّر الجدول أو الإصدار. أعد المعاينة.');
+   if(previous&&JSON.stringify(previous.snapshot)===JSON.stringify(draft))throw Error('الجدول يطابق الإصدار المعتمد.');
+   tx.set(ref,{previous,current:{number:(previous?.number||0)+1,at:firebase.firestore.FieldValue.serverTimestamp(),
+     by:actor.uid,snapshot:draft}});
+ });
+};
+window.__FUACC.personnelSchedule = async ()=>{
+ const user=firebase.auth().currentUser;
+ if(state.role!==-1||!user)throw Error('متاح للمدير فقط.');
+ const onsite=await firebase.firestore().doc('config/subs-onsite-data').get({source:'server'});
+ if(firebase.auth().currentUser?.uid!==user.uid||state.role!==-1)throw Error('تغيّر الحساب.');
+ const remote=S.map(row=>({teacher:row.teacher,label:DAYS[row.day].n+' · '+row.subj+' · '+CLS[row.cls]+' · '+row.label+' · عن بُعد'}));
+ const lessons=onsite.data()?.lessons||[];
+ return remote.concat(lessons.map(row=>({teacher:row.scheduleName||row.teacher,
+   label:DAYS[row.day].n+' · '+row.subject+' · '+row.classId+' · الحصة '+row.period+' · حضوري'})));
+};
 window.__FUACC.weeklyCoverage = async () => {
  const user=firebase.auth().currentUser, week=state.week;
  if(state.role!==-1||!user)throw Error('متاح للمدير فقط.');
@@ -1548,6 +1612,8 @@ window.__FUACC.saveNextWeekPlan = async (plan,modes) => {
    tx.set(ref,{mode:modes[0],days:Object.fromEntries(modes.map((mode,index)=>[String(index),mode])),
      updatedBy:user.uid,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
    addDayModeNotice(tx,message,notice,user);
+   if(plan.days.some((day,index)=>day.mode!==modes[index]))writeScheduleAudit(tx,db,user,'خطة الأسبوع',plan.week,
+     plan.days.map(day=>day.mode).join('، '),modes.join('، '));
  });
 };
 window.__FUACC.todayLinkQuality = () => {
@@ -1654,6 +1720,10 @@ window.__FUACC.saveOnsiteCoverage = async (plan,absent,assignments) => {
    if(JSON.stringify(previous.absent||[])!==JSON.stringify(plan.absent)||
       JSON.stringify(previous.assignments||{})!==JSON.stringify(plan.assignments))throw Error('تغيّر إسناد الانتظار؛ افتح الشاشة مرة أخرى.');
    StaffAssignmentNotices.add(tx,messages);
+   const describe=(names,items)=>JSON.stringify({absent:names,assignments:items});
+   if(JSON.stringify([absent,assignments])!==JSON.stringify([plan.absent,plan.assignments]))
+     writeScheduleAudit(tx,store,actor,'انتظار حضوري',addDays(plan.week,plan.day),
+       describe(plan.absent,plan.assignments),describe(absent,assignments));
    tx.set(ref,{days:{...days,[String(plan.day)]:{absent,assignments}},
      updatedAt:firebase.firestore.FieldValue.serverTimestamp(),updatedBy:actor.uid});
  });
@@ -1949,6 +2019,8 @@ $('dLinkSave').onclick=async()=>{
       }
       tx.set(audit,{at:firebase.firestore.FieldValue.serverTimestamp(),uid:user.uid,section:timeChanged?'مواعيد الحصص':'روابط الحصص',
         action:timeChanged?'تعديل الموعد':url?(oldUrl?'تعديل':'إنشاء'):'مسح الرابط',target:(timeChanged?label+' · '+before.join('–')+' ← '+range.join('–'):label).slice(0,160),path:timeChanged?substitutions.path:path});
+      writeScheduleAudit(tx,db,user,'موعد الحصة ورابطها',label+' · '+addDays(week,lesson.day),
+        before.join(' – ')+' · '+(currentUrl||'بلا رابط'),range.join(' – ')+' · '+(url||'بلا رابط'));
       if(message)tx.set(message,{title:timeChanged?'تحديث موعد الحصة':url?'تحديث رابط الحصة':'إزالة رابط الحصة',
         body:(label+' · '+addDays(week,lesson.day)+'\n'+(timeChanged?'الموعد الجديد: '+range.join(' – ')+' بتوقيت الرياض. ': '')+(linkChanged?(url?'افتح جدولك على المنصة للوصول إلى الرابط المحدّث.':'أزيل رابط الحصة. راجع جدولك على المنصة.'):'راجع جدولك على المنصة.')).slice(0,1000),
         sender:user.uid,sentAt:firebase.firestore.FieldValue.serverTimestamp()});
@@ -2331,6 +2403,7 @@ async function saveSub(id,t){
       if(t)map[id]={t,o:origOf(s),at:new Date().toISOString(),by:user.uid};else delete map[id];
       tx.set(ref,{...current,map,updatedAt:new Date().toISOString()});
       StaffAssignmentNotices.add(tx,messages);
+      writeScheduleAudit(tx,store,user,'انتظار عن بُعد',summary,old||'بلا بديل',t||'بلا بديل');
       return map;
     });
     state.subsW[wk]=map;
@@ -2421,19 +2494,19 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-navigation.js?v=section-search-20261130"></script>
 <script src="school-shell.js?v=20261127-1"></script>
 <script src="pending-assignments.js?v=linked-identities-20261109-1"></script>
-<script src="home-dashboard.js?v=school-improvements-20261130"></script>
+<script src="home-dashboard.js?v=school-admin-improvements-20261130"></script>
 <script src="school-tick.js?v=20261127-1"></script>
 <script src="school-profiles.js?v=20261127-tick"></script>
 <script src="school-supervision.js?v=20261127-tick"></script>
 <script src="school-forms.js?v=admin-scope-20261130"></script>
 <script src="school-timetable.js?v=lesson-time-20261130"></script>
 </body>
-<script src="student-attendance.js?v=school-improvements-20261130"></script>
+<script src="student-attendance.js?v=school-admin-improvements-20261130"></script>
 <script src="activity-log.js?v=20261127-1"></script>
 <script src="school-family.js?v=20261127-m48"></script>
 <script src="school-radio.js?v=20261127-m48"></script>
 <script src="school-audit.js?v=task-confirmation-20261130"></script>
-<script src="school-backup.js?v=backup-preview-20261130"></script>
+<script src="school-backup.js?v=school-admin-improvements-20261130"></script>
 <script src="noor-import.js?v=20261127-1"></script>
-<script src="staff-push.js?v=operations-20261130"></script><script src="staff-notifications.js?v=school-improvements-20261130"></script>
+<script src="staff-push.js?v=operations-20261130"></script><script src="staff-notifications.js?v=school-admin-improvements-20261130"></script>
 </html>

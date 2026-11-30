@@ -867,6 +867,18 @@
     }
   };
 
+  function quietUntil(date,policy){
+    if(!policy?.enabled)return date;
+    const minutes=value=>{const [h,m]=String(value).split(':').map(Number);return h*60+m;};
+    const start=minutes(policy.start),end=minutes(policy.end);
+    if(!Number.isFinite(start)||!Number.isFinite(end)||start===end)return date;
+    const local=new Date(+date+3*3600000), minute=local.getUTCHours()*60+local.getUTCMinutes();
+    const quiet=start<end?minute>=start&&minute<end:minute>=start||minute<end;
+    if(!quiet)return date;
+    local.setUTCHours(Math.floor(end/60),end%60,0,0);
+    if(start>end&&minute>=start)local.setUTCDate(local.getUTCDate()+1);
+    return new Date(+local-3*3600000);
+  }
   function compose(job) {
     const user = auth.currentUser;
     if (!user) return;
@@ -1023,6 +1035,39 @@
       try { localStorage.removeItem(draftKey); } catch(error) { /* Device storage is optional. */ }
       saveDraft.disabled = true;
     };
+    const quietRef=db.doc('config/notificationQuietHours');
+    const quiet=document.createElement('fieldset');
+    quiet.innerHTML='<legend>ساعات هدوء الرسائل اليدوية · توقيت الرياض</legend>'+
+      '<label><input type="checkbox" name="quietEnabled"> تأجيل الرسائل العادية</label> '+
+      '<label>من <input type="time" name="quietStart" value="21:00"></label> '+
+      '<label>إلى <input type="time" name="quietEnd" value="07:00"></label> '+
+      '<button type="button" data-save-quiet disabled>حفظ ساعات الهدوء</button> '+
+      '<label><input type="checkbox" name="urgent"> هذه الرسالة عاجلة وتتجاوز ساعات الهدوء</label>';
+    form.insertBefore(quiet,submit);
+    const quietSave=quiet.querySelector('[data-save-quiet]');
+    quietRef.get({source:'server'}).then(snapshot=>{
+      if(!form.isConnected||auth.currentUser?.uid!==user.uid)return;
+      const data=snapshot.data();
+      form.elements.quietEnabled.checked=data?.enabled===true;
+      form.elements.quietStart.value=data?.start||'21:00';
+      form.elements.quietEnd.value=data?.end||'07:00';
+      quietSave.disabled=false;
+    }).catch(()=>{});
+    quietSave.onclick=async()=>{
+      if(auth.currentUser?.uid!==user.uid||send.hidden)return;
+      const start=form.elements.quietStart.value,end=form.elements.quietEnd.value,enabled=form.elements.quietEnabled.checked;
+      if(enabled&&(!start||!end||start===end)){status.textContent='اختر وقتَي بداية ونهاية مختلفين.';return;}
+      quietSave.disabled=true;
+      try{
+        if(enabled&&(await db.doc('config/scheduled-staff-notifications').get({source:'server'})).data()?.enabled!==true){
+          status.textContent='ميزة الجدولة يجب أن تكون مفعّلة أولًا.';return;
+        }
+        if(!form.isConnected||auth.currentUser?.uid!==user.uid)return;
+        await quietRef.set({enabled,start,end});
+        status.textContent='تم حفظ ساعات الهدوء.';
+      }catch(error){status.textContent='تعذّر حفظ ساعات الهدوء.';}
+      finally{quietSave.disabled=false;}
+    };
     // Reuse the same ID if a failed acknowledgement causes the manager to retry.
     let pending;
     form.onsubmit = async event => {
@@ -1033,7 +1078,7 @@
       const body = values.get('body').trim();
       const recipient = values.get('recipient');
       const dueAt = values.get('dueAt');
-      const scheduled = dueAt ? new Date(dueAt + ':00+03:00') : null;
+      let scheduled = dueAt ? new Date(dueAt + ':00+03:00') : null;
       if (scheduled && (!Number.isFinite(+scheduled) || +scheduled <= Date.now() || +scheduled > Date.now()+30*86400000)) {
         status.textContent='اختر موعدًا مستقبليًا خلال ٣٠ يومًا.';
         return;
@@ -1046,14 +1091,33 @@
         status.textContent = 'اكتب عنوان الإشعار ونصه.';
         return;
       }
-      if (!pending || pending.title !== title || pending.body !== body || pending.recipient !== recipient || pending.dueAt !== dueAt) {
-        const path = scheduled ? 'scheduledStaffNotifications' : recipient ? 'staffInbox/' + recipient + '/messages' : collection;
-        pending = {title, body, recipient, dueAt, ref: db.collection(path).doc()};
-      }
       submit.disabled = true;
-      status.textContent = 'جارٍ إرسال الإشعار…';
+      status.textContent = 'جارٍ تجهيز الإشعار…';
+      const urgent=values.get('urgent')==='on';
+      let attempted=null;
       try {
-        await pending.ref.set(scheduled ? {title, body, sender:user.uid,recipient,dueAt:scheduled} :
+        const now=new Date();
+        if(!urgent){
+          const policy=await quietRef.get({source:'server'});
+          if(!form.isConnected||auth.currentUser?.uid!==user.uid)return;
+          const effective=quietUntil(scheduled||now,policy.data());
+          if(+effective!==+(scheduled||now)){
+            scheduled=effective;
+            const at=dateFormat.format(scheduled);
+            if(!await root.UIKit.confirm('تُؤجّل الرسالة العادية إلى '+at+' حسب ساعات الهدوء. اعتماد الجدولة؟',{ok:'جدولة'})){
+              status.textContent='أُلغيت الجدولة.';submit.disabled=false;return;
+            }
+          }
+        }
+        if(!form.isConnected||auth.currentUser?.uid!==user.uid)return;
+        const scheduleKey=scheduled?.toISOString()||'';
+        if(!pending||pending.title!==title||pending.body!==body||pending.recipient!==recipient||pending.scheduleKey!==scheduleKey){
+          const path=scheduled?'scheduledStaffNotifications':recipient?'staffInbox/'+recipient+'/messages':collection;
+          pending={title,body,recipient,scheduleKey,ref:db.collection(path).doc()};
+        }
+        status.textContent = 'جارٍ إرسال الإشعار…';
+        attempted=pending.ref;
+        await attempted.set(scheduled ? {title, body, sender:user.uid,recipient,dueAt:scheduled} :
           {title, body, sender:user.uid,sentAt:firebase.firestore.FieldValue.serverTimestamp()});
         status.textContent = scheduled ? 'تمت جدولة الإشعار.' : recipient ? 'تم إرسال الإشعار إلى المنسوب المحدد.' : 'تم إرسال الإشعار لجميع المنسوبين.';
         form.elements.title.disabled = true;
@@ -1061,7 +1125,7 @@
         recipientField.disabled = form.elements.dueAt.disabled = true;
         clearDraft();
       } catch (error) {
-        const saved = await pending.ref.get({source:'server'}).catch(() => null);
+        const saved = await attempted?.get({source:'server'}).catch(() => null);
         if (saved?.exists && saved.data().sender === user.uid) {
           status.textContent = scheduled ? 'تمت جدولة الإشعار.' : recipient ? 'تم إرسال الإشعار إلى المنسوب المحدد.' : 'تم إرسال الإشعار لجميع المنسوبين.';
           form.elements.title.disabled = true;

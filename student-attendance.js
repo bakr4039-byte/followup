@@ -680,10 +680,11 @@
     const escalation='<h3>متابعة الغياب المتراكم للفترة</h3><p>تُحسب أيام الغياب الكامل خلال الفترة المختارة. اختر «هذا الشهر» أو فترة أطول لمتابعة التراكم.</p>'+
       (escalated.length?table(['الطالب','الفصل','أيام الغياب الكامل','الإجراء المقترح','الإجراءات المسجلة'],escalated.map(row=>{const [tone,text]=level(row.absent);const done=book.actions?.get(row.id)||[],last=done[done.length-1],covered=done.some(item=>item.level>=levelValue(row.absent));return '<tr><td>'+escape(row.name)+'</td><td>'+escape([...row.classes].map(className).join('، '))+'</td><td>'+row.absent+'</td><td><span class="sa-level '+tone+'">'+escape(text)+'</span></td><td>'+(done.length?escape(done.length+' إجراء · آخرها: '+(actionLabels[last.action]||last.action)+(last.day?' '+last.day:'')):'<b class="sa-missing">لم يُسجَّل إجراء</b>')+(done.length&&!covered?' <b class="sa-missing">· لا يوجد إجراء لهذا المستوى</b>':'')+(context?.edit?' <button type="button" data-sa-act="'+escape(row.id)+'">تسجيل إجراء</button>':'')+'</td></tr>';}).join('')):'<p>لا يوجد طلاب بلغوا 5 أيام غياب كامل في الفترة المختارة.</p>');
     const todayRows=days.filter(row=>row.date===reportDate&&row.absentLessons>0);
-    const absent=table(['الطالب','الفصل','حصص الغياب','حالة اليوم','إشعار ولي الأمر'],todayRows.map(row=>{
+    const followup=manager();
+    const absent=table(['الطالب','الفصل','حصص الغياب','حالة اليوم','إشعار ولي الأمر',...(followup?['متابعة التواصل']:[])],todayRows.map((row,index)=>{
       const text='ولي أمر الطالب '+row.name+'، السلام عليكم ورحمة الله. نحيطكم برصد غياب الطالب عن '+row.absentLessons+' حصة بتاريخ '+reportDate+' في ثانوية الصحافة الأهلية. نأمل التواصل مع المدرسة وبيان العذر. شكرًا لتعاونكم.';
       const link=guardianLink(row.guardianPhone||'',text);
-      return '<tr><td>'+escape(row.name)+'</td><td>'+escape(className(row.classId))+'</td><td>'+row.absentLessons+' / '+row.expected+'</td><td>'+escape(row.status==='absent'?'غائب اليوم كاملًا':row.status==='present'?'حضر بعض الحصص':'بانتظار اكتمال الرصد')+'</td><td>'+(link?'<a target="_blank" rel="noopener noreferrer" href="'+escape(link)+'">إرسال رسالة واتساب لولي الأمر</a>':'جوال ولي الأمر غير مسجّل')+'</td></tr>';
+      return '<tr><td>'+escape(row.name)+'</td><td>'+escape(className(row.classId))+'</td><td>'+row.absentLessons+' / '+row.expected+'</td><td>'+escape(row.status==='absent'?'غائب اليوم كاملًا':row.status==='present'?'حضر بعض الحصص':'بانتظار اكتمال الرصد')+'</td><td>'+(link?'<a target="_blank" rel="noopener noreferrer" href="'+escape(link)+'">إرسال رسالة واتساب لولي الأمر</a>':'جوال ولي الأمر غير مسجّل')+'</td>'+(followup?'<td><button type="button" data-sa-guardian="'+index+'">فتح سجل التواصل</button></td>':'')+'</tr>';
     }).join(''));
     host.innerHTML='<h3>تقارير الطلاب للفترة '+escape(book.from)+' إلى '+escape(book.to)+'</h3><p>يحسب حضور اليوم من حضور حصة واحدة على الأقل، ويحسب غياب اليوم الكامل بعد رصد كل الحصص المطلوبة بالغياب. المتأخرون ضمن الحضور. الأيام غير المكتملة تحتاج استكمال الرصد. إحصاءات الأيام تشمل جميع حصص الطالب، وفلاتر المعلم والحصة تطبق على ترتيب المعلمين وسجل الحصص.</p><div class="sa-actions"><button type="button" id="saReportPrint">طباعة التقارير / حفظ PDF</button><button type="button" id="saReportExport">تنزيل التقارير Excel (CSV)</button></div>'+
       ((kind==='all'||kind==='students')?'<h3>سجل أيام حضور وغياب كل طالب</h3>'+students:'')+
@@ -713,6 +714,68 @@
       };
       heading.insertAdjacentElement('afterend',share);
     }
+    for(const control of host.querySelectorAll('[data-sa-guardian]'))control.onclick=async()=>{
+      const row=todayRows[Number(control.dataset.saGuardian)], user=auth.currentUser;
+      if(!user||!manager()||!row)return;
+      host.querySelector('.sa-guardian-row')?.remove();
+      const tr=document.createElement('tr'),cell=tr.insertCell();cell.colSpan=6;tr.className='sa-guardian-row';
+      control.closest('tr').after(tr);
+      const title=document.createElement('h4');title.textContent='متابعة ولي أمر '+row.name;
+      const summary=document.createElement('p');summary.setAttribute('role','status');summary.textContent='جارٍ تحميل المتابعة…';
+      cell.append(title,summary);
+      const ref=db.doc('config/guardian-followup-'+reportDate);
+      const key=row.classId+':'+row.id;
+      const alive=()=>tr.isConnected&&auth.currentUser?.uid===user.uid&&manager();
+      try{
+        const snap=await ref.get({source:'server'});
+        if(!alive())return;
+        const previous=snap.data()?.entries?.[key]||null;
+        summary.textContent=previous?'آخر نتيجة: '+previous.result+(previous.nextDate?' · المتابعة التالية '+previous.nextDate:''):'لم تُسجّل نتيجة تواصل لهذا الطالب في اليوم المعروض.';
+        const form=document.createElement('form');form.className='sa-action-form';
+        form.innerHTML='<label>نتيجة التواصل <textarea name="result" maxlength="400" required></textarea></label>'+
+          '<label>المتابعة التالية <input name="next" type="date"></label>'+
+          '<div class="sa-actions"><button type="submit">حفظ المتابعة</button><button type="button" data-print>طباعة سجل التواصل</button></div>';
+        form.elements.result.value=previous?.result||'';
+        form.elements.next.value=previous?.nextDate||'';
+        form.elements.next.min=reportDate;
+        const print=form.querySelector('[data-print]');print.disabled=!previous;
+        let saved=previous;
+        const logs=document.createElement('ul');
+        const renderHistory=()=>{
+          const rows=[...(saved?.history||[]),...(saved?[saved]:[])];
+          logs.replaceChildren(...rows.map(item=>{const line=document.createElement('li');line.textContent=(item.savedAt||'').slice(0,10)+' · '+item.result+(item.nextDate?' · المتابعة التالية '+item.nextDate:'');return line;}));
+        };
+        renderHistory();
+        print.onclick=()=>{
+          if(!alive()||!saved)return;
+          root.ReportKit?.open({title:'سجل التواصل مع ولي الأمر',subtitle:reportDate,body:
+            '<p>'+escape(row.name)+' · '+escape(className(row.classId))+'</p>'+logs.outerHTML});
+        };
+        form.onsubmit=async event=>{
+          event.preventDefault();
+          if(!alive()||form.querySelector('[type=submit]').disabled)return;
+          const result=form.elements.result.value.trim(), nextDate=form.elements.next.value;
+          if(!result)return;
+          const submit=form.querySelector('[type=submit]');
+          submit.disabled=true;
+          const history=[...(saved?.history||[])];
+          if(saved)history.push({result:saved.result,nextDate:saved.nextDate,savedAt:saved.savedAt});
+          const entry={result,nextDate,name:row.name,classLabel:className(row.classId),savedAt:new Date().toISOString(),savedBy:user.uid,history:history.slice(-4)};
+          try{
+            await db.runTransaction(async tx=>{
+              const current=(await tx.get(ref)).data()?.entries||{};
+              if(!alive())throw Error('تغيّر الحساب أو التقرير.');
+              if((current[key]?.savedAt||'')!==(saved?.savedAt||''))throw Error('تغيّرت المتابعة؛ أعد فتحها.');
+              tx.set(ref,{entries:{...current,[key]:entry}});
+            });
+            saved=entry;
+            if(alive()){summary.textContent='تم الحفظ · '+result+(nextDate?' · المتابعة التالية '+nextDate:'');print.disabled=false;renderHistory();}
+          }catch(error){if(alive())summary.textContent=error.message||'تعذّر الحفظ.';}
+          finally{submit.disabled=false;}
+        };
+        cell.append(form,logs);
+      }catch(error){if(alive())summary.textContent='تعذّر تحميل سجل التواصل.';}
+    };
     const minimum=$('saRepeatedMinimum');
     if(minimum){
       const paintRepeated=()=>{
