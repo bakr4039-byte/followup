@@ -97,14 +97,18 @@ function paint(){
   for(const b of host.querySelectorAll('[data-gr-tab]'))b.setAttribute('aria-selected',String(b.dataset.grTab===tab));
   const body=$('grBody');if(!body)return;
   if(!cls){body.innerHTML='';return;}
-  if(book){body.innerHTML=editor();return;}
+  if(book){
+    body.innerHTML=editor();
+    if(!managerMode())for(const field of body.querySelectorAll('input, select, [data-gr-hw]'))field.disabled=true;
+    return;
+  }
   if(tab==='top'){body.innerHTML=topView();return;}
   const list=books.filter(b=>b.kind===tab&&(!subject||b.subject===subject));
   const rows=list.map(b=>{const vals=Object.values(b.scores||{});let sum='';
     if(b.kind==='grade'){const nums=vals.filter(v=>v!==''&&v!=null&&isFinite(v)).map(Number);sum=nums.length?'المتوسط '+(nums.reduce((a,c)=>a+c,0)/nums.length).toFixed(1)+' من '+b.maxScore:'—';}
     else{const done=vals.filter(v=>v==='done').length;sum=vals.length?'الإنجاز '+Math.round(done*100/vals.length)+'%':'—';}
     return '<tr><td>'+esc(b.title)+'</td><td>'+esc(b.subject)+'</td><td>'+esc(hijri(b.date))+'</td><td>'+esc(sum)+'</td><td><button type="button" data-gr-open="'+esc(b.id)+'">فتح</button></td></tr>';}).join('');
-  body.innerHTML='<div class="gr-bar"><button type="button" class="gr-primary" data-gr-new>'+(tab==='grade'?'تقويم جديد':'واجب جديد')+'</button>'+
+  body.innerHTML='<div class="gr-bar">'+(managerMode()?'<button type="button" class="gr-primary" data-gr-new>'+(tab==='grade'?'تقويم جديد':'واجب جديد')+'</button>':'')+
     (tab==='grade'?'<button type="button" data-gr-sheet>كشف درجات المادة</button><button type="button" data-gr-blank>كشف رصد فارغ</button>':'<button type="button" data-gr-hwsheet>كشف إنجاز الواجبات</button>')+'</div>'+
     (rows?'<div class="gr-grid"><table><thead><tr><th>العنوان</th><th>المادة</th><th>التاريخ</th><th>الملخص</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="gr-hint">لا توجد سجلات لهذا الفصل'+(subject?' في مادة '+esc(subject):'')+' بعد.</p>');
 }
@@ -119,9 +123,9 @@ function editor(){
     '<label>التاريخ<input id="grDate" type="date" value="'+esc(b.date)+'" max="'+today()+'"></label>'+
     '<label>الفصل الدراسي<select id="grTerm">'+TERMS.map(t=>'<option'+(t===b.term?' selected':'')+'>'+t+'</option>').join('')+'</select></label></div>'+
     '<p class="gr-hint">'+esc(cls.label+' · '+b.subject)+(b.teacher?' · '+esc(b.teacher):'')+'</p>'+
-    (isGrade?'':'<div class="gr-bar"><button type="button" data-gr-alldone>الكل أنجز</button></div>')+
+    (isGrade||!managerMode()?'':'<div class="gr-bar"><button type="button" data-gr-alldone>الكل أنجز</button></div>')+
     '<div class="gr-grid"><table><thead><tr><th>م</th><th>الطالب</th><th>'+(isGrade?'الدرجة':'الإنجاز')+'</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
-    '<div class="gr-bar"><button type="button" class="gr-primary" data-gr-save>حفظ</button></div>';
+    (managerMode()?'<div class="gr-bar"><button type="button" class="gr-primary" data-gr-save>حفظ</button></div>':'');
 }
 function collect(){
   if(!book)return;
@@ -132,7 +136,7 @@ function collect(){
   for(const i of host.querySelectorAll('[data-gr-score]')){const v=i.value.trim();book.scores[i.dataset.grScore]=v===''?'':Math.max(0,Math.min(book.maxScore,Number(v)));}
 }
 async function save(){
-  if(busy||!book)return;collect();
+  if(!managerMode()||busy||!book)return;collect();
   if(!subject){status('اكتب اسم المادة.');return;}
   if(!book.title){status('اكتب العنوان.');return;}
   if(book.kind==='grade'&&!(book.maxScore>0)){status('اكتب الدرجة العظمى.');return;}
@@ -192,7 +196,7 @@ function printTop(){
 function onClick(e){
   const b=e.target.closest('button');if(!b||!host.contains(b))return;const d=b.dataset;
   if(d.grTab){tab=d.grTab;book=null;paint();status('');return;}
-  if(b.hasAttribute('data-gr-new')){if(!subject){status('اختر المادة أولًا.');return;}book={id:'',revision:0,kind:tab,subject,title:'',maxScore:tab==='grade'?10:0,date:today(),term:TERMS[0],teacher:teacherFor(),scores:{}};paint();return;}
+  if(managerMode()&&b.hasAttribute('data-gr-new')){if(!subject){status('اختر المادة أولًا.');return;}book={id:'',revision:0,kind:tab,subject,title:'',maxScore:tab==='grade'?10:0,date:today(),term:TERMS[0],teacher:teacherFor(),scores:{}};paint();return;}
   if(d.grOpen){const x=books.find(r=>r.id===d.grOpen);if(x){book=Object.assign({},x,{scores:Object.assign({},x.scores||{})});paint();}return;}
   if(b.hasAttribute('data-gr-back')){book=null;paint();return;}
   if(d.grHw){collect();book.scores[d.grHw]=book.scores[d.grHw]===d.grVal?'':d.grVal;paint();return;}
