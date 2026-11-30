@@ -191,3 +191,19 @@ test('teachers read only their assigned weekly virtual lesson links on remote da
   await assertFails(setDoc(doc(db('teacher'),'links/'+remote+'@'+week),{url:'https://example.org/changed'}));
   await assertSucceeds(read('admin',onsite));
 });
+
+test('monitors see weekly links only for teachers assigned to their monitoring scope',async()=>{
+  const owned='c1-d0-p1', other='c2-d0-p1', week='2026-11-29';
+  await env.withSecurityRulesDisabled(async context=>{
+    const d=context.firestore();
+    await setDoc(doc(d,'staffAccess/monitor-example'),{active:true,role:4});
+    await setDoc(doc(d,'config/monitors'),{teachers:{m0:['معلم أول']}});
+    await setDoc(doc(d,'lessonCatalog/'+owned),{teacher:'معلم أول'});
+    await setDoc(doc(d,'lessonCatalog/'+other),{teacher:'معلم آخر'});
+    for(const id of [owned,other])await setDoc(doc(d,'links/'+id+'@'+week),{url:'https://example.org/lesson'});
+  });
+  const monitor=db('monitor-example');
+  await assertSucceeds(getDoc(doc(monitor,'links/'+owned+'@'+week)));
+  await assertFails(getDoc(doc(monitor,'links/'+other+'@'+week)));
+  await assertFails(setDoc(doc(monitor,'links/'+owned+'@'+week),{url:'https://example.org/changed'}));
+});
