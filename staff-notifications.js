@@ -519,11 +519,22 @@
     form.innerHTML = '<label>المستلم<select name="recipient" style="display:block;width:100%"><option value="">جميع المنسوبين</option></select></label>' +
       '<label>عنوان الإشعار<input name="title" required maxlength="120" style="display:block;width:100%"></label>' +
       '<label>نص الإشعار<textarea name="body" required maxlength="1000" rows="5" style="display:block;width:100%"></textarea></label>' +
+      '<label>موعد الإرسال (بتوقيت الرياض) <input name="dueAt" type="datetime-local"></label><p>اترك الموعد فارغًا للإرسال الآن.</p>' +
       '<button type="submit">إرسال الإشعار</button> <button type="button" data-save-draft>حفظ مسودة على هذا الجهاز</button><p role="status"></p>';
     content.append(form);
     const submit = form.querySelector('button');
     const status = form.querySelector('[role="status"]');
     const recipientField = form.elements.recipient;
+    const dueField = form.elements.dueAt;
+    dueField.disabled = true;
+    dueField.parentElement.hidden = true;
+    dueField.parentElement.nextElementSibling.hidden = true;
+    db.doc('config/scheduled-staff-notifications').get({source:'server'}).then(snapshot => {
+      if (!form.isConnected || auth.currentUser?.uid !== user.uid || snapshot.data()?.enabled !== true) return;
+      dueField.disabled = false;
+      dueField.parentElement.hidden = false;
+      dueField.parentElement.nextElementSibling.hidden = false;
+    }).catch(() => {});
     const draftKey = 'staff-notification-draft:' + user.uid;
     let draft;
     try { draft = JSON.parse(localStorage.getItem(draftKey) || 'null'); } catch (error) { draft = null; }
@@ -571,6 +582,12 @@
       const title = values.get('title').trim();
       const body = values.get('body').trim();
       const recipient = values.get('recipient');
+      const dueAt = values.get('dueAt');
+      const scheduled = dueAt ? new Date(dueAt + ':00+03:00') : null;
+      if (scheduled && (!Number.isFinite(+scheduled) || +scheduled <= Date.now() || +scheduled > Date.now()+30*86400000)) {
+        status.textContent='اختر موعدًا مستقبليًا خلال ٣٠ يومًا.';
+        return;
+      }
       if (!ready || recipient === 'unavailable') {
         status.textContent = 'اختر مستلمًا متاحًا قبل الإرسال.';
         return;
@@ -579,26 +596,27 @@
         status.textContent = 'اكتب عنوان الإشعار ونصه.';
         return;
       }
-      if (!pending || pending.title !== title || pending.body !== body || pending.recipient !== recipient) {
-        const path = recipient ? 'staffInbox/' + recipient + '/messages' : collection;
-        pending = {title, body, recipient, ref: db.collection(path).doc()};
+      if (!pending || pending.title !== title || pending.body !== body || pending.recipient !== recipient || pending.dueAt !== dueAt) {
+        const path = scheduled ? 'scheduledStaffNotifications' : recipient ? 'staffInbox/' + recipient + '/messages' : collection;
+        pending = {title, body, recipient, dueAt, ref: db.collection(path).doc()};
       }
       submit.disabled = true;
       status.textContent = 'جارٍ إرسال الإشعار…';
       try {
-        await pending.ref.set({title, body, sender: user.uid, sentAt: firebase.firestore.FieldValue.serverTimestamp()});
-        status.textContent = recipient ? 'تم إرسال الإشعار إلى المنسوب المحدد.' : 'تم إرسال الإشعار لجميع المنسوبين.';
+        await pending.ref.set(scheduled ? {title, body, sender:user.uid,recipient,dueAt:scheduled} :
+          {title, body, sender:user.uid,sentAt:firebase.firestore.FieldValue.serverTimestamp()});
+        status.textContent = scheduled ? 'تمت جدولة الإشعار.' : recipient ? 'تم إرسال الإشعار إلى المنسوب المحدد.' : 'تم إرسال الإشعار لجميع المنسوبين.';
         form.elements.title.disabled = true;
         form.elements.body.disabled = true;
-        recipientField.disabled = true;
+        recipientField.disabled = form.elements.dueAt.disabled = true;
         clearDraft();
       } catch (error) {
         const saved = await pending.ref.get({source:'server'}).catch(() => null);
         if (saved?.exists && saved.data().sender === user.uid) {
-          status.textContent = recipient ? 'تم إرسال الإشعار إلى المنسوب المحدد.' : 'تم إرسال الإشعار لجميع المنسوبين.';
+          status.textContent = scheduled ? 'تمت جدولة الإشعار.' : recipient ? 'تم إرسال الإشعار إلى المنسوب المحدد.' : 'تم إرسال الإشعار لجميع المنسوبين.';
           form.elements.title.disabled = true;
           form.elements.body.disabled = true;
-          recipientField.disabled = true;
+          recipientField.disabled = form.elements.dueAt.disabled = true;
           clearDraft();
         } else {
           status.textContent = 'تعذّر إرسال الإشعار. تحقق من الاتصال وصلاحية حساب المدير.';

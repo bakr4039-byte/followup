@@ -102,6 +102,16 @@ service cloud.firestore {
       data.body is string && data.body.size() > 0 && data.body.size() <= 1000 &&
       data.sender == request.auth.uid && data.sentAt == request.time;
   }
+  match /scheduledStaffNotifications/{messageId} {
+    allow read, delete: if admin();
+    allow create: if admin() &&
+      request.resource.data.keys().hasOnly(['title','body','sender','recipient','dueAt']) &&
+      request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 120 &&
+      request.resource.data.body is string && request.resource.data.body.size() > 0 && request.resource.data.body.size() <= 1000 &&
+      request.resource.data.recipient is string && request.resource.data.recipient.matches('[A-Za-z0-9_-]{0,128}') &&
+      request.resource.data.sender == request.auth.uid && request.resource.data.dueAt is timestamp &&
+      request.resource.data.dueAt > request.time && request.resource.data.dueAt <= request.time + duration.value(30,'d');
+  }
   match /staffNotifications/{messageId} {
     allow get: if receivesStaffNotifications();
     allow list: if request.query.limit <= 40 && receivesStaffNotifications();
