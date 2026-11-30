@@ -54,7 +54,9 @@
   }
   function ensureBell() {
     const links = document.querySelector('.school-sidebar-links');
-    const recorderHeader = document.getElementById('acClose')?.closest('.drawer-head');
+    const recorderHeader = root.AccountabilityRecorder
+      ? document.getElementById('acClose')?.closest('.drawer-head')
+      : null;
     if (!links && !recorderHeader) return false;
     if (bell && bell.isConnected) return true;
     bell = document.createElement('button');
