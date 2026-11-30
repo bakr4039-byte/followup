@@ -189,7 +189,10 @@
         entry.append(subject, details);
         rows.push({entry,message});
         report.append(entry);
-        if (manager) { entry.append(body); continue; }
+        if (manager) {
+          entry.append(body,action('تقرير الاطلاع',() => receiptReport(message)));
+          continue;
+        }
         const readStatus = document.createElement('p');
         const paintRead = () => { readStatus.textContent = message.read === null ? 'حالة الاطلاع غير متاحة' : message.read ? 'تم الاطلاع' : 'غير مقروءة'; };
         paintRead();
@@ -243,6 +246,51 @@
       if (turn === generation && status.isConnected) {
         status.textContent = 'تعذّر تحميل السجل. تحقق من الاتصال وحاول مرة أخرى.';
       }
+    }
+  }
+
+  async function receiptReport(message) {
+    const owner = auth.currentUser?.uid;
+    if (!owner || send.hidden) return;
+    show('متابعة الاطلاع على الإشعار');
+    const status = document.createElement('p');
+    status.textContent = 'جارٍ تحميل حالة الاطلاع…';
+    status.setAttribute('role','status');
+    content.append(status);
+    try {
+      let rows;
+      if (message.personal) {
+        const receipt = await receiptFor(message.ref,'',true).get({source:'server'});
+        rows = [[message.recipient,receipt.data()?.openedAt]];
+      } else {
+        const accounts = document.createElement('select');
+        const [receipts] = await Promise.all([
+          message.ref.collection('receipts').get({source:'server'}),loadRecipients(accounts)
+        ]);
+        const opened = new Map(receipts.docs.map(doc=>[doc.id,doc.data().openedAt]));
+        rows = [...accounts.options].map(option => [option.text,opened.get(option.value)]);
+        const active = new Set([...accounts.options].map(option=>option.value));
+        for (const [uid,date] of opened) if (!active.has(uid)) rows.push(['حساب خارج القائمة النشطة',date]);
+      }
+      if (!dialog.open || !status.isConnected || auth.currentUser?.uid !== owner) return;
+      status.textContent = rows.filter(([,date])=>date).length+' تم الاطلاع · '+rows.filter(([,date])=>!date).length+' دون تسجيل اطلاع';
+      const report = document.createElement('section'), title = document.createElement('h2');
+      title.textContent = message.title;
+      report.append(title,status.cloneNode(true));
+      if (!message.personal) report.append(document.createTextNode('يعرض التقرير الحسابات النشطة الآن وإيصالات الاطلاع المسجّلة.'));
+      const table = document.createElement('table'), header = table.createTHead().insertRow();
+      for (const label of ['المستلم','حالة الاطلاع','الوقت بتوقيت الرياض']) {
+        const th=document.createElement('th');th.scope='col';th.textContent=label;header.append(th);
+      }
+      const body = table.createTBody();
+      for (const [name,date] of rows) {
+        const row=body.insertRow();
+        for (const value of [name,date?'تم الاطلاع':'لم يُسجّل اطلاع',date?dateFormat.format(date.toDate()):'—']) row.insertCell().textContent=value;
+      }
+      report.append(table);
+      content.append(report,action('طباعة تقرير الاطلاع',()=>printHistory(report)),action('العودة للتقرير',()=>history(true)));
+    } catch(error) {
+      if (status.isConnected) status.textContent='تعذّر تحميل حالة الاطلاع.';
     }
   }
 
@@ -590,6 +638,30 @@
       else transaction.delete(job.ref);
     });
   }
+
+  root.StaffAssignmentNotices = {
+    async prepare(store, user, notices) {
+      if (!notices.length) return [];
+      const sources = ['teacherProfiles','employeeProfiles'];
+      const lists = await Promise.all(sources.map(path=>store.collection(path).where('active','==',true).get({source:'server'})));
+      const profiles = new Map();
+      for (const list of lists) for (const doc of list.docs) {
+        const data=doc.data(), entry=profiles.get(doc.id)||{names:new Set(),disabled:false};
+        for (const name of [data.name,data.scheduleName]) if (name) entry.names.add(name.trim());
+        entry.disabled ||= data.loginDisabled===true;
+        profiles.set(doc.id,entry);
+      }
+      return notices.flatMap(notice=>{
+        const matches=[...profiles].filter(([,profile])=>!profile.disabled&&profile.names.has(notice.name.trim()));
+        if (matches.length!==1) return [];
+        return [{ref:store.collection('staffInbox/'+matches[0][0]+'/messages').doc(),
+          data:{title:notice.title,body:notice.body.slice(0,1000),sender:user,sentAt:firebase.firestore.FieldValue.serverTimestamp()}}];
+      });
+    },
+    add(transaction, messages) {
+      for (const {ref,data} of messages) transaction.set(ref,data);
+    }
+  };
 
   function compose(job) {
     const user = auth.currentUser;

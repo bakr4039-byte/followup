@@ -125,7 +125,8 @@ service cloud.firestore {
   }
   match /staffNotifications/{messageId}/receipts/{uid} {
     function ownsBroadcastReceipt() { return receivesStaffNotifications() && request.auth.uid == uid; }
-    allow get: if ownsBroadcastReceipt();
+    allow get: if admin() || ownsBroadcastReceipt();
+    allow list: if admin();
     allow create: if ownsBroadcastReceipt() &&
       exists(/databases/$(database)/documents/staffNotifications/$(messageId)) &&
       request.resource.data.keys().hasOnly(['openedAt']) &&
