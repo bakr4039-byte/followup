@@ -88,6 +88,65 @@
     }catch(error){button.disabled=false;}
   }
 
+  function deviceConfirmation(entry, ref) {
+    if (!/^device-test-/.test(ref?.id||'')) return;
+    const receipt=ref.collection('receipts').doc('device-test-confirmed'), owner=auth.currentUser?.uid;
+    if(!owner)return;
+    const button=action('ظهر التنبيه على جهازي',async()=>{
+      if(auth.currentUser?.uid!==owner)return;
+      button.disabled=true;
+      try{
+        await db.runTransaction(async tx=>{
+          const saved=await tx.get(receipt);
+          if(auth.currentUser?.uid!==owner)throw Error('Account changed');
+          if(!saved.exists)tx.set(receipt,{confirmedAt:firebase.firestore.FieldValue.serverTimestamp()});
+        });
+        button.textContent='تم تأكيد ظهور التنبيه';
+      }catch(error){button.disabled=false;}
+    });
+    entry.append(button);
+    receipt.get({source:'server'}).then(saved=>{
+      if(saved.exists){button.disabled=true;button.textContent='تم تأكيد ظهور التنبيه';}
+    }).catch(()=>{});
+  }
+
+  async function testDevice() {
+    const owner=auth?.currentUser?.uid;
+    if(!owner)return;
+    show('اختبار إشعار الجهاز');
+    const note=document.createElement('p');
+    note.setAttribute('role','status');
+    note.textContent='يُرسل الاختبار لحسابك فقط، وقد يظهر على أجهزتك المسجّلة.';
+    const sendTest=action('إرسال إشعار اختبار',async()=>{
+      if(sendTest.disabled||auth.currentUser?.uid!==owner)return;
+      sendTest.disabled=true;
+      try{
+        const readiness=await db.doc('staffPushReadiness/'+owner).get({source:'server'});
+        if(!readiness.exists)throw Error('فعّل إشعارات المنصة على جهازك أولًا.');
+        const device=readiness.data();
+        const inbox=db.collection('staffInbox/'+owner+'/messages');
+        const ref=inbox.doc('device-test-'+inbox.doc().id);
+        const test=db.doc('staffPushTests/'+owner);
+        await db.runTransaction(async tx=>{
+          const previous=await tx.get(test);
+          if(auth.currentUser?.uid!==owner)throw Error('تغيّر الحساب.');
+          if(previous.data()?.sentAt?.toMillis()>Date.now()-60000)throw Error('انتظر دقيقة بين كل اختبارين.');
+          const at=firebase.firestore.FieldValue.serverTimestamp();
+          tx.set(test,{messageId:ref.id,sentAt:at});
+          tx.set(ref,{title:'اختبار إشعار الجهاز',body:'هذه رسالة اختبار خاصة بحسابك.',sender:owner,sentAt:at});
+        });
+        const saved=await ref.get({source:'server'});
+        note.textContent='سُجّل الاختبار في الوارد '+dateFormat.format(saved.data().sentAt.toDate())+
+          (device.verifiedAt?' · آخر تحقق من جهاز مسجّل '+dateFormat.format(device.verifiedAt.toDate()):'');
+        deviceConfirmation(content,ref);
+      }catch(error){
+        note.textContent=error.code?'تعذّر إرسال الاختبار. تحقق من تفعيل الإشعارات ثم حاول بعد دقيقة.':error.message;
+        sendTest.disabled=false;
+      }
+    });
+    content.append(note,sendTest);
+  }
+
   function openMessage(message, ref, personal = true) {
     if (ref && auth.currentUser) markOpened({...message,ref,personal}, auth.currentUser.uid).catch(() => {});
     show(message.title);
@@ -95,7 +154,7 @@
     body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere';
     body.textContent = message.body;
     content.append(body);
-    if(personal)addAssignmentActions(content,ref);
+    if(personal){addAssignmentActions(content,ref);deviceConfirmation(content,ref);}
     if(personal&&/^request-(accountability|signature|assignment)-[A-Za-z0-9_-]{1,128}$/.test(ref?.id||'')){
       content.append(action('فتح الطلب',()=>{dialog.close();root.location.hash=ref.id;}));
     }
@@ -265,6 +324,7 @@
         entry.append(readStatus,body,open);
         if(message.personal){
           addAssignmentActions(entry,message.ref);
+          deviceConfirmation(entry,message.ref);
           if(/^request-(accountability|signature|assignment)-[A-Za-z0-9_-]{1,128}$/.test(message.ref.id))
             entry.append(action('فتح الطلب',()=>{dialog.close();root.location.hash=message.ref.id;}));
         }
@@ -304,6 +364,45 @@
         status.textContent = 'تعذّر تحميل السجل. تحقق من الاتصال وحاول مرة أخرى.';
       }
     }
+  }
+
+  const confirmationMinutes=60;
+  function confirmationDeadline(message){return new Date(message.sentAt.toMillis()+confirmationMinutes*60000);}
+  async function overdueConfirmations() {
+    const owner=auth.currentUser?.uid;
+    if(!owner||send.hidden)return;
+    show('تأكيدات التكليف المتأخرة');
+    const status=document.createElement('p');
+    status.textContent='جارٍ تحميل التكليفات غير المؤكدة خلال آخر ٧ أيام…';
+    status.setAttribute('role','status');
+    content.append(status);
+    const alive=()=>status.isConnected&&dialog.open&&auth.currentUser?.uid===owner;
+    try{
+      const accounts=document.createElement('select');
+      await loadRecipients(accounts);
+      const since=new Date(Date.now()-7*86400000), rows=[];
+      const users=[...accounts.options];
+      for(let offset=0;offset<users.length;offset+=5){
+        if(!alive())return;
+        await Promise.all(users.slice(offset,offset+5).map(async account=>{
+          const base=db.collection('staffInbox/'+account.value+'/messages').where('sentAt','>=',since).orderBy('sentAt','desc').limit(40);
+          let cursor;
+          while(alive()){
+            const batch=await (cursor?base.startAfter(cursor):base).get({source:'server'});
+            const overdue=batch.docs.filter(doc=>assignmentKind(doc.ref)&&confirmationDeadline(doc.data())<=new Date());
+            await Promise.all(overdue.map(async doc=>{
+              if(!(await doc.ref.collection('receipts').doc('accepted').get({source:'server'})).exists)rows.push({...doc.data(),ref:doc.ref,recipient:account.text,personal:true});
+            }));
+            if(batch.size<40)break;
+            cursor=batch.docs.at(-1);
+          }
+        }));
+      }
+      if(!alive())return;
+      rows.sort((a,b)=>a.sentAt.toMillis()-b.sentAt.toMillis());
+      status.textContent=rows.length?'تكليفات بلا تأكيد بعد مهلة ٦٠ دقيقة: '+rows.length:'لا توجد تأكيدات متأخرة خلال آخر ٧ أيام.';
+      for(const row of rows)content.append(action(row.recipient+' · '+row.title+' · '+dateFormat.format(confirmationDeadline(row)),()=>receiptReport(row)));
+    }catch(error){if(alive())status.textContent='تعذّر تحميل التأكيدات المتأخرة.';}
   }
 
   async function receiptReport(message) {
@@ -349,7 +448,7 @@
       if(acceptance) {
         const at=acceptance.data()?.acceptedAt;
         const line=document.createElement('p');
-        line.textContent=at?'تم تأكيد الاستلام · '+dateFormat.format(at.toDate()):'لم يُسجّل تأكيد الاستلام';
+        line.textContent=at?'تم تأكيد الاستلام · '+dateFormat.format(at.toDate()):'لم يُسجّل تأكيد الاستلام · نهاية المهلة '+dateFormat.format(confirmationDeadline(message));
         report.append(line);
         if(!at) content.append(action('إرسال تذكير للمكلّف',async event=>{
           const button=event.currentTarget;
@@ -376,6 +475,8 @@
     }
   }
 
+  const overdueButton=send&&action('تأكيدات التكليف المتأخرة',overdueConfirmations);
+  if(overdueButton){overdueButton.hidden=true;overdueButton.className=send.className;send.after(overdueButton);}
   const reportButton = send && action('تقرير الإشعارات المرسلة', () => history(true));
   if (reportButton) {
     reportButton.className = send.className;
@@ -388,11 +489,13 @@
     if (mobileDialog?.open) mobileDialog.close();
     history(false);
   });
+  const testDeviceButton=action('اختبار إشعار الجهاز',testDevice);
+  testDeviceButton.className='nc-enable';
   inboxButton.className = 'nc-enable';
   new MutationObserver(() => {
     const panel = document.getElementById('notifyPanel');
-    if (panel && auth?.currentUser && inboxButton.parentElement !== panel) panel.prepend(inboxButton);
-    if (!auth?.currentUser && inboxButton.isConnected) inboxButton.remove();
+    if (panel && auth?.currentUser && inboxButton.parentElement !== panel) panel.prepend(inboxButton,testDeviceButton);
+    if (!auth?.currentUser && inboxButton.isConnected){inboxButton.remove();testDeviceButton.remove();}
   }).observe(document.body, {childList:true, subtree:true});
 
   function normalizeWhatsAppNumber(value) {
@@ -1148,7 +1251,7 @@
       stop = null;
       if (dialog.open) dialog.close();
       content.replaceChildren();
-      if (send) { send.hidden = true; reportButton.hidden = true; queueButton.hidden = true; whatsappButton.hidden = true; scheduleButton.hidden = true; lessonSendButton.hidden = true; }
+      if (send) { send.hidden = true; reportButton.hidden = true; overdueButton.hidden = true; queueButton.hidden = true; whatsappButton.hidden = true; scheduleButton.hidden = true; lessonSendButton.hidden = true; }
       if (send) { updateLessonSummary(null); root.ActionReminders.set(lessonReminderGroup, []); }
       root.ActionReminders.set('staff-broadcasts', []);
       root.ActionReminders.set('staff-inbox', []);
@@ -1184,7 +1287,7 @@
       stop = () => { unsubscribeBroadcasts(); unsubscribeInbox(); };
       if (!send) return;
       const access = await db.doc('staffAccess/' + user.uid).get().catch(() => null);
-      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; queueButton.hidden = false; whatsappButton.hidden = false; scheduleButton.hidden = false; lessonSendButton.hidden = false; lessonCheck = 0; remindManagerOfCurrentLesson(); }
+      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; overdueButton.hidden = false; queueButton.hidden = false; whatsappButton.hidden = false; scheduleButton.hidden = false; lessonSendButton.hidden = false; lessonCheck = 0; remindManagerOfCurrentLesson(); }
     });
   }
   start();

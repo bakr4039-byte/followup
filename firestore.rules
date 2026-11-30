@@ -132,10 +132,34 @@ service cloud.firestore {
       request.resource.data.keys().hasOnly(['openedAt']) &&
       request.resource.data.openedAt == request.time;
   }
+  match /staffPushTests/{uid} {
+    function owner() { return receivesStaffNotifications() && request.auth.uid == uid; }
+    function validTest() {
+      let data=request.resource.data;
+      let message=/databases/$(database)/documents/staffInbox/$(uid)/messages/$(data.messageId);
+      return data.keys().hasOnly(['sentAt','messageId']) && data.sentAt == request.time &&
+        data.messageId.matches('device-test-[A-Za-z0-9_-]{20}') &&
+        exists(/databases/$(database)/documents/staffPushReadiness/$(uid)) &&
+        !exists(message) && getAfter(message).data.sentAt == request.time;
+    }
+    allow get: if owner();
+    allow create: if owner() && validTest();
+    allow update: if owner() && resource.data.sentAt + duration.value(60,'s') <= request.time && validTest();
+  }
   match /staffInbox/{uid}/messages/{messageId} {
     allow get: if admin() || receivesStaffNotifications() && request.auth.uid == uid;
     allow list: if request.query.limit <= 40 && (admin() || receivesStaffNotifications() && request.auth.uid == uid);
-    allow create: if validStaffNotification();
+    allow create: if validStaffNotification() || ownTest();
+    function ownTest() {
+      let record = getAfter(/databases/$(database)/documents/staffPushTests/$(uid)).data;
+      let data = request.resource.data;
+      return receivesStaffNotifications() && request.auth.uid == uid &&
+        messageId.matches('device-test-[A-Za-z0-9_-]{20}') &&
+        record.messageId == messageId && record.sentAt == request.time &&
+        data.keys().hasOnly(['title','body','sender','sentAt']) && data.sender == uid &&
+        data.sentAt == request.time && data.title == 'اختبار إشعار الجهاز' &&
+        data.body == 'هذه رسالة اختبار خاصة بحسابك.';
+    }
   }
   match /staffInbox/{uid}/messages/{messageId}/receipts/{receiptId} {
     function recipient() { return receivesStaffNotifications() && request.auth.uid == uid; }
@@ -144,6 +168,10 @@ service cloud.firestore {
       exists(/databases/$(database)/documents/staffInbox/$(uid)/messages/$(messageId)) &&
       request.resource.data.keys().hasOnly(['openedAt']) &&
       request.resource.data.openedAt == request.time;
+    allow get: if receiptId == 'device-test-confirmed' && messageId.matches('device-test-.*') && recipient();
+    allow create: if receiptId == 'device-test-confirmed' && messageId.matches('device-test-.*') && recipient() &&
+      exists(/databases/$(database)/documents/staffInbox/$(uid)/messages/$(messageId)) &&
+      request.resource.data.keys().hasOnly(['confirmedAt']) && request.resource.data.confirmedAt == request.time;
     allow get: if receiptId == 'accepted' && messageId.matches('assignment-(duty|coverage)-.*') && (admin() || recipient());
     allow create: if receiptId == 'accepted' && messageId.matches('assignment-(duty|coverage)-.*') && recipient() &&
       exists(/databases/$(database)/documents/staffInbox/$(uid)/messages/$(messageId)) &&
