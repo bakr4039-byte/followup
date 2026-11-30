@@ -511,10 +511,90 @@
     }
   }
 
-  function compose() {
+  const queuePath = 'scheduledStaffNotifications';
+  const queueButton = send && action('الإشعارات المجدولة', openQueue);
+  if (queueButton) {
+    queueButton.className = send.className;
+    queueButton.hidden = true;
+    send.after(queueButton);
+  }
+
+  async function openQueue() {
+    const user = auth.currentUser;
+    if (!user || send.hidden) return;
+    show('الإشعارات المجدولة');
+    const status = document.createElement('p');
+    status.setAttribute('role','status');
+    status.textContent = 'جارٍ تحميل الإشعارات…';
+    content.append(status);
+    const current = () => dialog.open && status.isConnected && auth.currentUser?.uid === user.uid;
+    try {
+      const recipients = document.createElement('select');
+      const [jobs] = await Promise.all([
+        db.collection(queuePath).orderBy('dueAt').get({source:'server'}),
+        loadRecipients(recipients).catch(() => {})
+      ]);
+      if (!current()) return;
+      const names = new Map([...recipients.options].map(option => [option.value,option.text]));
+      status.textContent = jobs.empty ? 'لا توجد إشعارات في قائمة الجدولة.' : 'الإشعارات في قائمة الجدولة: ' + jobs.size;
+      for (const job of jobs.docs) {
+        const data = job.data(), due = data.dueAt.toDate();
+        const row = document.createElement('article');
+        const heading = document.createElement('h3'), details = document.createElement('p'), body = document.createElement('p');
+        heading.textContent = data.title;
+        details.textContent = (data.recipient ? names.get(data.recipient) || 'منسوب محدد' : 'جميع المنسوبين') + ' · ' + dateFormat.format(due);
+        body.textContent = data.body;
+        body.style.whiteSpace = 'pre-wrap';
+        row.append(heading,details,body);
+        if (+due > Date.now()) {
+          const edit = action('تعديل',() => compose(job));
+          const cancel = action('إلغاء الإشعار',() => {
+            cancel.hidden = true;
+            const confirm = action('تأكيد إلغاء الجدولة',async () => {
+              if (!current() || confirm.disabled) return;
+              confirm.disabled = true;
+              try {
+                await changeQueuedJob(job);
+                if (current()) await openQueue();
+              } catch (error) {
+                if (current()) {
+                  status.textContent = error.code ? 'تعذّر الإلغاء. قد يكون موعد الإرسال قد حان.' : error.message;
+                  confirm.disabled = false;
+                }
+              }
+            });
+            const back = action('تراجع',()=>{confirm.remove();back.remove();cancel.hidden=false;});
+            row.append(confirm,back);
+          });
+          row.append(edit,cancel);
+        } else {
+          row.append(document.createTextNode('حلّ موعد الإرسال. راجع تقرير الإشعارات المرسلة للتأكد.'));
+        }
+        content.append(row);
+      }
+      content.append(action('تحديث القائمة',openQueue));
+    } catch (error) {
+      if (current()) status.textContent = 'تعذّر تحميل القائمة. تحقق من الاتصال وصلاحية حساب المدير.';
+    }
+  }
+
+  async function changeQueuedJob(job, changes) {
+    const original = job.data();
+    await db.runTransaction(async transaction => {
+      const latest = await transaction.get(job.ref);
+      if (!latest.exists || latest.data().dueAt.toMillis() <= Date.now()) throw Error('حل موعد الإرسال أو أزيل الإشعار. حدّث القائمة.');
+      const current = latest.data();
+      if (['title','body','recipient','sender'].some(key => current[key] !== original[key]) ||
+          !current.dueAt.isEqual(original.dueAt)) throw Error('تغيّر الإشعار في جلسة أخرى. حدّث القائمة.');
+      if (changes) transaction.update(job.ref,changes);
+      else transaction.delete(job.ref);
+    });
+  }
+
+  function compose(job) {
     const user = auth.currentUser;
     if (!user) return;
-    show('إرسال إشعار للمنسوبين');
+    show(job ? 'تعديل إشعار مجدول' : 'إرسال إشعار للمنسوبين');
     const form = document.createElement('form');
     form.innerHTML = '<label>المستلم<select name="recipient" style="display:block;width:100%"><option value="">جميع المنسوبين</option></select></label>' +
       '<label>عنوان الإشعار<input name="title" required maxlength="120" style="display:block;width:100%"></label>' +
@@ -536,6 +616,44 @@
       dueField.parentElement.nextElementSibling.hidden = false;
     }).catch(() => {});
     const draftKey = 'staff-notification-draft:' + user.uid;
+    if (job) {
+      const data = job.data();
+      form.elements.title.value = data.title;
+      form.elements.body.value = data.body;
+      dueField.value = new Date(data.dueAt.toMillis()+3*3600000).toISOString().slice(0,16);
+      dueField.disabled = false;
+      dueField.required = true;
+      dueField.parentElement.hidden = false;
+      submit.textContent = 'حفظ تعديلات الجدولة';
+      submit.disabled = true;
+      form.querySelector('[data-save-draft]').hidden = true;
+      form.append(action('العودة إلى القائمة',openQueue));
+      loadRecipients(recipientField).then(() => {
+        recipientField.value = data.recipient;
+        if (data.recipient && !recipientField.value) recipientField.add(new Option('اختر مستلمًا متاحًا','unavailable',true,true));
+        submit.disabled = false;
+      }).catch(() => {status.textContent = 'تعذّر تحميل المستلمين.';});
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (submit.disabled || auth.currentUser?.uid !== user.uid) return;
+        const title = form.elements.title.value.trim(), body = form.elements.body.value.trim();
+        const recipient = recipientField.value, dueAt = new Date(dueField.value+':00+03:00');
+        if (!title || !body || recipient === 'unavailable' || !Number.isFinite(+dueAt) ||
+            +dueAt <= Date.now() || +dueAt > Date.now()+30*86400000) {
+          status.textContent = 'أدخل العنوان والنص والمستلم وموعدًا مستقبليًا خلال ٣٠ يومًا.';
+          return;
+        }
+        submit.disabled = true;
+        try {
+          await changeQueuedJob(job,{title,body,recipient,dueAt});
+          if (form.isConnected) await openQueue();
+        } catch (error) {
+          status.textContent = error.code ? 'تعذّر حفظ التعديلات. راجع الموعد وصلاحية الحساب.' : error.message;
+          submit.disabled = false;
+        }
+      };
+      return;
+    }
     let draft;
     try { draft = JSON.parse(localStorage.getItem(draftKey) || 'null'); } catch (error) { draft = null; }
     if (draft) {
@@ -863,7 +981,7 @@
     auth = firebase.auth();
     db = firebase.firestore();
     if (send) {
-      send.onclick = compose;
+      send.onclick = () => compose();
       root.setInterval(remindManagerOfCurrentLesson, 30000);
       document.addEventListener('visibilitychange', remindManagerOfCurrentLesson);
     }
@@ -873,7 +991,7 @@
       stop = null;
       if (dialog.open) dialog.close();
       content.replaceChildren();
-      if (send) { send.hidden = true; reportButton.hidden = true; whatsappButton.hidden = true; scheduleButton.hidden = true; lessonSendButton.hidden = true; }
+      if (send) { send.hidden = true; reportButton.hidden = true; queueButton.hidden = true; whatsappButton.hidden = true; scheduleButton.hidden = true; lessonSendButton.hidden = true; }
       if (send) { updateLessonSummary(null); root.ActionReminders.set(lessonReminderGroup, []); }
       root.ActionReminders.set('staff-broadcasts', []);
       root.ActionReminders.set('staff-inbox', []);
@@ -909,7 +1027,7 @@
       stop = () => { unsubscribeBroadcasts(); unsubscribeInbox(); };
       if (!send) return;
       const access = await db.doc('staffAccess/' + user.uid).get().catch(() => null);
-      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; whatsappButton.hidden = false; scheduleButton.hidden = false; lessonSendButton.hidden = false; lessonCheck = 0; remindManagerOfCurrentLesson(); }
+      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; queueButton.hidden = false; whatsappButton.hidden = false; scheduleButton.hidden = false; lessonSendButton.hidden = false; lessonCheck = 0; remindManagerOfCurrentLesson(); }
     });
   }
   start();
