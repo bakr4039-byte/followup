@@ -135,6 +135,7 @@ async function captureCircular(host,markup){
  return canvas.toDataURL('image/png');
 }
 async function buildCircularPDF(details,attachment,selected){
+ await root.loadDocumentLibraries?.('PDFLib','html2canvas');
  if(!root.PDFLib||!root.html2canvas)throw Error('تعذر تحميل مكتبات إعداد البيان؛ حدّث الصفحة');
  const pdf=await PDFLib.PDFDocument.create();
  pdf.setSubject(CIRCULAR_TEMPLATE);
@@ -238,6 +239,7 @@ $('sigForm').onsubmit=async e=>{
 async function viewer(d,final=false,draft=null){const previousFocus=document.activeElement;const overlay=document.createElement('section');overlay.className='sig-modal';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label',d.title);overlay.innerHTML=`<header><strong>${esc(d.title)}</strong><span data-status>جارٍ تحميل الملف…</span><a data-download hidden>تحميل PDF</a><button data-close>إغلاق العرض</button></header>${draft?`<details class="sig-draft-recipients"><summary>المنسوبون المحددون (${draft.selected.length})</summary><p>${draft.selected.map(p=>esc(p.name)).join('، ')||'لم تحدد منسوبين بعد.'}</p></details>`:''}<div class="sig-pages"></div>`;document.body.appendChild(overlay);let closed=false,url=null;const close=()=>{closed=true;overlay.remove();document.removeEventListener('keydown',key);if(url)URL.revokeObjectURL(url);previousFocus?.focus()};const key=e=>{if(e.key==='Escape')close()};document.addEventListener('keydown',key);const closeButton=overlay.querySelector('[data-close]');closeButton.onclick=close;closeButton.focus();
  try{const bytes=draft?draft.bytes:await readParts(d,final);if(closed)return;
  if(!draft){const file=new File([bytes],(final?'نهائي-':'')+d.fileName,{type:'application/pdf'});url=URL.createObjectURL(file);const a=overlay.querySelector('[data-download]');a.href=url;a.download=file.name;a.hidden=false}
+ await root.loadDocumentLibraries?.('pdfjsLib');
  if(!root.pdfjsLib)throw Error(draft?'تعذر تحميل عارض المعاينة؛ حدّث الصفحة':'يمكنك تحميل الملف لقراءته؛ تعذر تحميل العارض');pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';const pdf=await pdfjsLib.getDocument({data:bytes}).promise;let page=1;const renderNext=async()=>{const end=Math.min(page+9,pdf.numPages);for(;page<=end;page++){if(closed)return;const p=await pdf.getPage(page),viewport=p.getViewport({scale:1.3}),canvas=document.createElement('canvas');canvas.width=viewport.width;canvas.height=viewport.height;overlay.querySelector('.sig-pages').appendChild(canvas);await p.render({canvasContext:canvas.getContext('2d'),viewport}).promise}overlay.querySelector('[data-status]').textContent=`${pdf.numPages} صفحة`;if(page>pdf.numPages){if(!draft){readFiles.add(d.id);if(selectedId===d.id)updateSignButton(d)}}else{const more=document.createElement('button');more.textContent='عرض الصفحات التالية';overlay.querySelector('.sig-pages').appendChild(more);more.onclick=async()=>{more.remove();try{await renderNext()}catch(err){overlay.querySelector('[data-status]').textContent=message(err)}}}};await renderNext();
  }catch(err){overlay.querySelector('[data-status]').textContent=message(err)}
 }
@@ -274,7 +276,7 @@ async function appendCircularSignatures(pdf,host,d,entries){
  page.drawImage(image,{x:0,y:0,width:595.28,height:841.89});
 }
 let certificateQueue=Promise.resolve();
-async function certificate(d,receipts){const run=async()=>{if(!root.html2canvas||!root.PDFLib)throw Error('تعذر تحميل مكتبات PDF');const original=await readParts(d),pdf=await PDFLib.PDFDocument.load(original);const host=document.createElement('div');host.id='sigPdfHost';host.setAttribute('aria-hidden','true');host.style.cssText='position:fixed;left:-12000px;top:0;width:794px;display:block!important';document.body.appendChild(host);const entries=d.targetKeys.map(k=>receipts[k]);
+async function certificate(d,receipts){const run=async()=>{await root.loadDocumentLibraries?.('PDFLib','html2canvas');if(!root.html2canvas||!root.PDFLib)throw Error('تعذر تحميل مكتبات PDF');const original=await readParts(d),pdf=await PDFLib.PDFDocument.load(original);const host=document.createElement('div');host.id='sigPdfHost';host.setAttribute('aria-hidden','true');host.style.cssText='position:fixed;left:-12000px;top:0;width:794px;display:block!important';document.body.appendChild(host);const entries=d.targetKeys.map(k=>receipts[k]);
  try{await document.fonts.ready;
  if(pdf.getSubject()===CIRCULAR_TEMPLATE){
   await fillCircularSignatures(pdf,host,entries);

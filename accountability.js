@@ -151,7 +151,7 @@
     </div></div>`}
 
   function host(){let el=document.getElementById('accPdfHost');if(!el){el=document.createElement('div');el.id='accPdfHost';el.setAttribute('aria-hidden','true');el.style.cssText='position:fixed;top:0;left:-10000px;width:'+W+'px;pointer-events:none;z-index:-1';document.body.appendChild(el)}return el}
-  async function pdfBlob(a){if(!root.html2canvas||!root.jspdf)throw Error('pdf-lib');const el=host();
+  async function pdfBlob(a){await root.loadDocumentLibraries?.('html2canvas','jspdf');if(!root.html2canvas||!root.jspdf)throw Error('pdf-lib');const el=host();
     try{await document.fonts.ready}catch(e){}
     el.innerHTML=`<style>${CSS}</style>${formHTML(a)}`;
     const img=el.querySelector('img');
