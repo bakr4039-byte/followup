@@ -120,7 +120,7 @@
     };
     permissionPrompt.append(text, enable, dismiss);
     const account = document.getElementById('account');
-    (account || document.querySelector('main') || document.body).prepend(permissionPrompt);
+    (account || document.body).prepend(permissionPrompt);
   }
 
   function ensureBell() {
