@@ -34,9 +34,11 @@ test('announcements: only the manager publishes, with valid fields',async()=>{
   await assertFails(setDoc(doc(db('staff0'),'announcements/n9'),announcement('staff0')));
 });
 
-test('announcements: the display screen reads only screen items without sign-in',async()=>{
-  await assertSucceeds(getDoc(doc(anon(),'announcements/screen')));
-  await assertSucceeds(getDocs(query(collection(anon(),'announcements'),where('audience','==','screen'))));
+test('announcements: the display screen requires an authorized account',async()=>{
+  await assertFails(getDoc(doc(anon(),'announcements/screen')));
+  await assertSucceeds(getDoc(doc(db('teacher'),'announcements/screen')));
+  await assertFails(getDocs(query(collection(anon(),'announcements'),where('audience','==','screen'))));
+  await assertSucceeds(getDocs(query(collection(db('teacher'),'announcements'),where('audience','==','screen'))));
   await assertFails(getDoc(doc(anon(),'announcements/all')));
   await assertFails(getDocs(collection(anon(),'announcements')));
   await assertFails(getDocs(query(collection(anon(),'announcements'),where('audience','==','all'))));
@@ -241,4 +243,14 @@ test('only managers can adjust or cancel a scheduled notification before its dea
   });
   await assertFails(updateDoc(admin,{dueAt:job.dueAt}));
   await assertFails(deleteDoc(admin));
+});
+
+test('configuration requires the appropriate authenticated role',async()=>{
+  for(const path of ['config/main','config/monitors','config/secure','meta/rules2','weekModes/2026-11-29']){
+    await assertFails(getDoc(doc(anon(),path)));
+    await assertSucceeds(getDoc(doc(db('admin'),path)));
+  }
+  await assertSucceeds(getDoc(doc(db('staff0'),'config/monitors')));
+  await assertFails(getDoc(doc(db('teacher'),'config/monitors')));
+  await assertFails(getDoc(doc(db('staff0'),'config/secure')));
 });
