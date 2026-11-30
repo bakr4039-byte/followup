@@ -27,7 +27,16 @@
     if (!dialog.open) dialog.showModal();
   }
 
-  function openMessage(message) {
+  function openMessage(message, ref) {
+    if (ref && auth.currentUser) {
+      const owner = auth.currentUser.uid;
+      const receipt = ref.collection('receipts').doc('opened');
+      db.runTransaction(async transaction => {
+        if (auth.currentUser?.uid !== owner) return;
+        const saved = await transaction.get(receipt);
+        if (!saved.exists) transaction.set(receipt,{openedAt:firebase.firestore.FieldValue.serverTimestamp()});
+      }).catch(() => {});
+    }
     show(message.title);
     const body = document.createElement('p');
     body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere';
@@ -68,7 +77,7 @@
     let cursor;
     while (turn === generation) {
       const page = await (cursor ? query.startAfter(cursor) : query).get({source:'server'});
-      records.push(...page.docs.map(doc => ({...doc.data(), recipient})));
+      records.push(...page.docs.map(doc => ({...doc.data(), recipient, ref:doc.ref, personal:path !== collection, lesson:doc.id.startsWith('lesson-')})));
       if (page.size < 40) break;
       cursor = page.docs.at(-1);
     }
@@ -119,6 +128,16 @@
       const title = document.createElement('h2');
       title.textContent = heading;
       report.append(title);
+      const filter = document.createElement('fieldset');
+      filter.innerHTML = '<legend>فلترة التقرير</legend><label>من <input type="date" name="from"></label> <label>إلى <input type="date" name="to"></label> <label>المنسوب <select name="recipient"><option value="">الكل</option></select></label> <label>النوع <select name="type"><option value="">الكل</option><option value="lesson">تنبيه حصة</option><option value="personal">خاص</option><option value="general">عام</option></select></label>';
+      if (manager) {
+        const recipient = filter.querySelector('[name=recipient]');
+        for (const name of [...new Set(records.map(item => item.recipient))].sort((a,b) => a.localeCompare(b,'ar'))) {
+          recipient.add(new Option(name,name));
+        }
+        content.append(filter);
+      }
+      const rows = [];
       for (const message of records) {
         const entry = document.createElement('article');
         entry.style.cssText = 'border-block-end:1px solid #bedad0;padding:10px 0;overflow-wrap:anywhere';
@@ -131,10 +150,37 @@
         body.style.whiteSpace = 'pre-wrap';
         body.textContent = message.body;
         entry.append(subject, details, body);
+        rows.push({entry,message});
         report.append(entry);
+        if (!manager && message.personal) entry.append(action('فتح الرسالة وتسجيل الاطلاع', () => openMessage(message,message.ref)));
       }
-      status.textContent = 'عدد الرسائل: ' + records.length;
-      if (manager) content.append(action('طباعة التقرير', () => printHistory(report)));
+      const tableDate = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'});
+      function filtered() {
+        const {value:from} = filter.querySelector('[name=from]');
+        const {value:to} = filter.querySelector('[name=to]');
+        const {value:recipient} = filter.querySelector('[name=recipient]');
+        const {value:type} = filter.querySelector('[name=type]');
+        let total = 0;
+        for (const {entry,message} of rows) {
+          const date = message.sentAt?.toDate();
+          const parts = date && tableDate.formatToParts(date);
+          const key = parts ? ['year','month','day'].map(part => parts.find(item => item.type === part).value).join('-') : '';
+          const category = message.lesson ? 'lesson' : message.personal ? 'personal' : 'general';
+          entry.hidden = Boolean((from && (!key || key < from)) || (to && (!key || key > to)) ||
+            (recipient && message.recipient !== recipient) || (type && type !== category));
+          if (!entry.hidden) total++;
+        }
+        status.textContent = 'عدد الرسائل: ' + total;
+      }
+      if (manager) {
+        filter.addEventListener('change',filtered);
+        content.append(action('طباعة النتائج الظاهرة', () => {
+          const copy = report.cloneNode(true);
+          copy.querySelectorAll('article[hidden]').forEach(row => row.remove());
+          printHistory(copy);
+        }));
+      }
+      filtered();
       content.append(report);
     } catch (error) {
       if (turn === generation && status.isConnected) {
@@ -559,7 +605,7 @@
   }
 
   async function sendCurrentLessonMessages(messages, owner) {
-    const totals = {sent:0,existing:0,failed:0};
+    const totals = {sent:0,existing:0,failed:0,outcomes:new Map()};
     for (let offset = 0; offset < messages.length; offset += 8) {
       const batch = messages.slice(offset,offset + 8);
       const outcomes = await Promise.all(batch.map(async ({ref,payload}) => {
@@ -572,7 +618,7 @@
           });
         } catch (error) { return 'failed'; }
       }));
-      for (const result of outcomes) totals[result]++;
+      outcomes.forEach((result,index) => { totals[result]++; totals.outcomes.set(batch[index].ref.path,result); });
     }
     return totals;
   }
@@ -598,6 +644,37 @@
         content.append(warning);
       }
       if (!count) return;
+      const deliveryList = document.createElement('ul');
+      content.append(deliveryList);
+      let retryPaths = null;
+      const labels = new Map();
+      for (const message of messages) {
+        const row = document.createElement('li');
+        const label = document.createElement('span');
+        label.textContent = message.teacher + ' · جارٍ التحقق';
+        labels.set(message.ref.path,label);
+        row.append(label);
+        deliveryList.append(row);
+      }
+      async function refreshDelivery(outcomes = new Map()) {
+        for (let offset = 0; offset < messages.length; offset += 8) {
+          await Promise.all(messages.slice(offset,offset + 8).map(async message => {
+            const label = labels.get(message.ref.path);
+            if (!label?.isConnected) return;
+            const result = outcomes.get(message.ref.path);
+            if (result === 'failed') { label.textContent = message.teacher + ' · تعذّر الإرسال'; return; }
+            try {
+              const stored = result || (await message.ref.get({source:'server'})).exists;
+              const opened = stored && await message.ref.collection('receipts').doc('opened').get({source:'server'}).catch(() => null);
+              const date = opened?.data()?.openedAt?.toDate();
+              label.textContent = message.teacher + ' · ' + (date ? 'فتح الرسالة: ' + dateFormat.format(date) :
+                stored ? 'مسجّل في الحساب' : 'بانتظار الإرسال');
+            } catch (error) { label.textContent = message.teacher + ' · تعذّر التحقق'; }
+          }));
+        }
+      }
+      content.append(action('تحديث حالات التنبيهات', () => refreshDelivery()));
+      refreshDelivery();
       const dispatch = action('إرسال للجميع الآن', async () => {
         if (lessonSending || auth.currentUser?.uid !== owner || send.hidden) return;
         lessonSending = true;
@@ -614,10 +691,13 @@
             status.textContent = 'تغيّرت الحصة أو قائمة المستلمين. افتح المراجعة مرة أخرى.';
             return;
           }
-          const result = await sendCurrentLessonMessages(fresh.messages,owner);
+          const pending = retryPaths ? fresh.messages.filter(item => retryPaths.has(item.ref.path)) : fresh.messages;
+          const result = await sendCurrentLessonMessages(pending,owner);
+          retryPaths = new Set([...result.outcomes].filter(([,value]) => value === 'failed').map(([path]) => path));
+          await refreshDelivery(result.outcomes);
           status.textContent = 'أُرسل: ' + result.sent + ' · أُرسل سابقًا: ' + result.existing + ' · تعذّر: ' + result.failed;
           updateLessonSummary({count, completed:!result.failed, result:status.textContent, key:owner + ':' + [...new Set(fresh.messages.map(item => item.ref.id))].sort().join(',')});
-          if (result.failed) dispatch.disabled = false;
+          if (result.failed) { dispatch.textContent = 'إعادة محاولة المتعذّر فقط'; dispatch.disabled = false; }
           else root.ActionReminders.set(lessonReminderGroup, []);
         } catch (error) {
           status.textContent = 'تعذّر الإرسال. تحقق من الاتصال وحاول مرة أخرى.';
@@ -705,7 +785,7 @@
               try { localStorage.setItem(deliveredKey, JSON.stringify([...delivered].slice(-40))); }
               catch (error) { /* Device storage is optional. */ }
             },
-            open: () => openMessage(message)
+            open: () => openMessage(message, group === 'staff-inbox' ? entry.ref : null)
           };
         }));
       }, () => {
