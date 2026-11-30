@@ -223,3 +223,22 @@ test('staff can record their own broadcast receipt once across devices',async()=
   await assertFails(updateDoc(doc(db('teacher'),receipt),{openedAt:ts()}));
   await assertFails(deleteDoc(doc(db('teacher'),receipt)));
 });
+
+test('only managers can adjust or cancel a scheduled notification before its deadline',async()=>{
+  const path='scheduledStaffNotifications/manage-job';
+  const admin=doc(db('admin'),path),teacher=doc(db('teacher'),path);
+  const job={title:'تذكير',body:'اختبار',sender:'admin',recipient:'teacher',dueAt:new Date(Date.now()+3600000)};
+  await assertSucceeds(setDoc(admin,job));
+  await assertFails(getDoc(teacher));
+  await assertFails(updateDoc(teacher,{title:'تعديل'}));
+  await assertFails(deleteDoc(teacher));
+  await assertFails(updateDoc(admin,{sender:'teacher'}));
+  await assertFails(updateDoc(admin,{dueAt:new Date(0)}));
+  await assertSucceeds(updateDoc(admin,{body:'تم التعديل',recipient:''}));
+  await assertSucceeds(deleteDoc(admin));
+  await env.withSecurityRulesDisabled(async context=>{
+    await setDoc(doc(context.firestore(),path),{...job,dueAt:new Date(0)});
+  });
+  await assertFails(updateDoc(admin,{dueAt:job.dueAt}));
+  await assertFails(deleteDoc(admin));
+});
