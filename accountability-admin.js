@@ -71,11 +71,11 @@
     <div class="field" id="acCatsField"><label>المخالفات <small style="color:var(--muted)">(اختياري — اختر واحدة أو أكثر)</small></label><div id="acCats" style="display:grid;gap:8px"></div></div>
     <div class="field" id="acOtherField"><label for="acOther">مخالفة أخرى (اختياري)</label><input id="acOther" class="acc-in" maxlength="200"></div>
     <div class="field"><label for="acDetails" id="acDetailsLabel">تفاصيل / نص المساءلة يظهر في النموذج</label><textarea id="acDetails" maxlength="600"></textarea></div>
-    <div class="acc-acts"><button class="btn" id="acSave">حفظ وفتح واتساب للمنسوب</button><button class="btn ghost" id="acPreview">معاينة النموذج</button><button class="btn ghost" id="acBlankAbsence" hidden>تحميل نموذج غياب فارغ</button><button class="btn ghost" id="acCancelEdit" hidden>إلغاء التعديل</button></div>
+    <div class="acc-acts"><button class="btn ghost" id="acPreview">معاينة النموذج</button><button class="btn primary" id="acSave" aria-describedby="acMsg">حفظ وفتح واتساب للمنسوب</button><span class="note" id="acMsg" role="status"></span><button class="btn ghost" id="acBlankAbsence" hidden>تحميل نموذج غياب فارغ</button><button class="btn ghost" id="acCancelEdit" hidden>إلغاء التعديل</button></div>
     <div class="acc-prev" id="acPrev" hidden></div>
    </div>
    <div class="drawer-body" id="acLog" hidden><div id="acStats" class="acc-grid"></div><div class="acc-tabs"><button id="acActive">تحتاج إجراء</button><button id="acArchive">الأرشيف</button></div><div class="acc-grid"><input id="acFrom" type="date" aria-label="من تاريخ"><input id="acTo" type="date" aria-label="إلى تاريخ"><select id="acType" aria-label="نوع المخالفة"><option value="">كل المخالفات</option></select><input id="acSearch" placeholder="بحث بالمعلم أو الرقم أو الموضوع" aria-label="بحث المساءلات"><select id="acFilter"><option value="">كل الحالات</option><option value="sent">بانتظار رد المعلم</option><option value="managerReply">بانتظار إفادة وتوقيع المدير</option><option value="replied">بانتظار القرار</option><option value="decided">مكتملة</option><option value="archived">مغلقة ومؤرشفة</option><option value="deleted">المحذوفة</option></select></div><div id="acList" style="display:grid;gap:10px"></div></div>
-   <div class="drawer-foot"><span class="note" id="acMsg"></span></div>
+   <div class="drawer-foot" id="acStatusFooter"></div>
   </aside>`;
   document.body.append(...wrap.children);
   const $a=id=>document.getElementById(id);
@@ -159,6 +159,11 @@
     $a('acOther').value=[...(A.isAbsence(a)?[]:extra),a.other||''].filter(Boolean).join(' – ');$a('acDetails').value=a.details||'';paintHijri();
     $a('acEditBar').textContent=`تعديل مساءلة ${a.teacher} — ${A.hijri(a.date)}هـ`+(a.status&&a.status!=='sent'?' (تنبيه: المعلم ردّ عليها، والتعديل لا يغيّر رده)':'');$a('acEditBar').hidden=false;$a('acCancelEdit').hidden=false;$a('acSave').textContent='حفظ التعديل';$a('acMsg').textContent='';setTab('new');$a('acNew').scrollTop=0}
   $a('acCancelEdit').onclick=()=>{endEdit();resetForm();$a('acMsg').textContent=''};
+  const moveStatus = () => {
+    const status = $a('acMsg');
+    if ($a('acLog').hidden) $a('acSave').after?.(status);
+    else $a('acStatusFooter')?.append(status);
+  };
   $a('acSave').onclick=async()=>{if(!canCreate())return;if(window.AccountabilityRecorder&&editId)return;const d=draft();const msg=$a('acMsg');
     if(!d.teacher){msg.textContent='اختر المنسوب أولاً.';return}if(!d.items.length&&!d.other&&!d.details){msg.textContent='اكتب سبب المساءلة: اختر مخالفة أو اكتب مخالفة أخرى أو التفاصيل.';return}if(!d.date){msg.textContent=A.isAbsence(d)?'حدد تاريخ الغياب.':'حدد تاريخ المخالفة.';return}
     if(editId&&list.find(a=>a.id===editId)?.archivedAt){msg.textContent='المساءلة مؤرشفة ولا يمكن تعديلها.';return}
@@ -318,7 +323,7 @@
       b.disabled=true;try{await fs().collection(A.COL).doc(a.id).update({decision:dec,generalDecision:el.querySelector('[data-general]')?.value.trim()||'',action:r?+r.value:0,amount:el.querySelector('[data-amount]')?.value.trim()||'',penalty:el.querySelector('[data-penalty]')?.value.trim()||'',status:'decided',decidedAt:firebase.firestore.FieldValue.serverTimestamp(),decidedBy:(firebase.auth().currentUser||{}).uid||''});toast('تم إرسال القرار')}catch(err){toast('تعذّر إرسال القرار')}finally{b.disabled=false}}});
 
   // ---------- drawer ----------
-  function setTab(t){if(window.AccountabilityRecorder)t='new';tab=t;document.querySelectorAll('[data-acctab]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.acctab===t)));$a('acNew').hidden=t!=='new';$a('acLog').hidden=t!=='log';if(t==='log')paintList()}
+  function setTab(t){if(window.AccountabilityRecorder)t='new';tab=t;document.querySelectorAll('[data-acctab]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.acctab===t)));$a('acNew').hidden=t!=='new';$a('acLog').hidden=t!=='log';moveStatus();if(t==='log')paintList()}
   document.querySelectorAll('[data-acctab]').forEach(x=>x.onclick=()=>setTab(x.dataset.acctab));
   function openAcc(){if(!canCreate())return;paintForm();setTab(standalone?'new':'log');listen();$a('acMsg').textContent='';$a('acScrim').hidden=false;$a('acDrawer').hidden=false;$a('acClose').focus({preventScroll:true})}
   function closeAcc(){$a('acScrim').hidden=true;$a('acDrawer').hidden=true}
@@ -328,4 +333,3 @@
   // إظهار الزر للمدير فقط + إيقاف الاستماع عند تغيّر الحساب
   setInterval(()=>{let signed=false;try{signed=!!(firebase.apps.length&&firebase.auth().currentUser)}catch(e){}const show=canCreate()&&signed;if(standalone&&show&&$a('acDrawer').hidden)openAcc();if(btn.hidden===show)btn.hidden=!show;if(show&&!stop)listen();if(!show){window.ActionReminders?.set('manager-accountability',[]);if(stop){stop();stop=null}list=[];closeAcc()}},800);
 })();
-
