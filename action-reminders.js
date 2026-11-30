@@ -22,17 +22,32 @@
   function act(item, event) { if (!item.broadcast) reveal(item.label); if (item.open) item.open(event); }
   function seen() { try { return new Set(JSON.parse(sessionStorage.getItem(SEEN) || '[]')); } catch (e) { return new Set(); } }
   let notifying = false;
-  async function showDeviceNotification(title, body, tag) {
+  const actionHash=()=>/^#request-(accountability|signature|assignment)-([A-Za-z0-9_-]{1,128})$/.exec(root.location.hash)?.[0];
+  let handledHash=null;
+  function openLinkedRequest(items) {
+    const hash=actionHash();
+    if (!hash || hash===handledHash) return;
+    const item=items.find(entry=>entry.route===hash);
+    if (!item) return;
+    handledHash=hash;
+    queueMicrotask(()=>{
+      if(actionHash()!==hash)return;
+      root.history.replaceState(root.history.state,'',root.location.pathname+root.location.search);
+      item.open?.();
+    });
+  }
+  root.addEventListener('hashchange',()=>{handledHash=null;openLinkedRequest(Array.from(groups.values()).flat());});
+  async function showDeviceNotification(title, body, tag, route) {
     const options = {
       body, tag, icon: 'assets/icon-192.png', badge: 'assets/icon-192.png',
-      lang: 'ar', dir: 'rtl', data: { url: root.location.pathname }
+      lang: 'ar', dir: 'rtl', data: { url: root.location.pathname + (route || '') }
     };
     const registration = await navigator.serviceWorker?.getRegistration();
     if (registration?.active) {
       await registration.showNotification(title, options);
     } else {
       const notification = new Notification(title, options);
-      notification.onclick = () => root.focus();
+      notification.onclick = () => { if(route)root.location.hash=route;root.focus(); };
     }
   }
   async function notifyNew(items) {
@@ -45,8 +60,16 @@
       const body = fresh.length === 1 && fresh[0].deviceText
         ? fresh[0].deviceText
         : 'افتح حسابك في المنصة للاطلاع على الإشعارات.';
-      await showDeviceNotification('ثانوية الصحافة · إشعارات المتابعة', body, 'reminders');
-      fresh.forEach(item => { known.add(item.key || item.label); item.onDelivered?.(); });
+      const specific=fresh.filter(item=>/^#request-(accountability|signature|assignment)-[A-Za-z0-9_-]{1,128}$/.test(item.route||''));
+      for(const item of specific){
+        await showDeviceNotification('ثانوية الصحافة · إشعارات المتابعة',
+          'لديك طلب يحتاج إجراء. افتح الإشعار للانتقال إلى الطلب.',item.route.slice(1),item.route);
+        known.add(item.key||item.label);
+        item.onDelivered?.();
+      }
+      const general=fresh.filter(item=>!specific.includes(item));
+      if(general.length)await showDeviceNotification('ثانوية الصحافة · إشعارات المتابعة', body, 'reminders');
+      general.forEach(item => { known.add(item.key || item.label); item.onDelivered?.(); });
       try { sessionStorage.setItem(SEEN, JSON.stringify(Array.from(known).slice(-200))); } catch (e) {}
     } catch (e) {
       // Leave reminders unread so a later refresh can retry delivery.
@@ -244,6 +267,7 @@
     paintBell(items);
     paintPermissionPrompt();
     notifyNew(items);
+    openLinkedRequest(items);
     const requests = items.filter(item => !item.broadcast);
     if (!host && !requests.length) return;
     if (!host) {
