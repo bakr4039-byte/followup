@@ -156,3 +156,19 @@ test('only the recipient can acknowledge opening an existing private notificatio
   await assertFails(getDoc(doc(db('staff0'), receipt)));
   await assertFails(setDoc(doc(db('teacher'), receipt), {openedAt:ts()}));
 });
+
+test('device readiness requires an owned registered subscription and exposes no push keys', async () => {
+  const id = 'b'.repeat(64);
+  const target = 'staffPushReadiness/teacher';
+  const record = {deviceId:id,verifiedAt:ts()};
+  await assertFails(setDoc(doc(db('teacher'),target),record));
+  await assertSucceeds(setDoc(doc(db('teacher'),'staffPushAccounts/teacher/staffPushDevices/'+id),{
+    uid:'teacher',endpoint:'https://fcm.googleapis.com/fcm/send/readiness-test',
+    auth:'a'.repeat(22),p256dh:'b'.repeat(87),updatedAt:ts()
+  }));
+  await assertFails(setDoc(doc(db('staff0'),target),record));
+  await assertSucceeds(setDoc(doc(db('teacher'),target),record));
+  await assertSucceeds(getDoc(doc(db('admin'),target)));
+  await assertFails(getDoc(doc(db('staff0'),target)));
+  await assertFails(getDoc(doc(db('admin'),'staffPushAccounts/teacher/staffPushDevices/'+id)));
+});
