@@ -464,6 +464,195 @@
     };
   }
 
+  const lessonSendButton = send && action('إرسال تنبيه الحصة الحالية', openCurrentLesson);
+  const lessonReminderGroup = 'manager-current-lesson';
+  let lessonCheck = 0;
+  let lessonReminderBusy = false;
+  let lessonSending = false;
+  if (lessonSendButton) {
+    lessonSendButton.className = send.className;
+    lessonSendButton.hidden = true;
+    send.after(lessonSendButton);
+  }
+
+  function riyadhClock() {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone:'Asia/Riyadh', year:'numeric', month:'2-digit', day:'2-digit',
+      hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+    }).formatToParts(new Date());
+    const val = key => parts.find(part => part.type === key).value;
+    return {date:[val('year'),val('month'),val('day')].join('-'), minute:Number(val('hour')) * 60 + Number(val('minute'))};
+  }
+
+  function lessonMinutes(time) {
+    const [hour, minute] = time.split(':').map(Number);
+    return (hour < 6 ? hour + 12 : hour) * 60 + minute;
+  }
+
+  async function currentLessonPlan(clock) {
+    const timetable = root.SchoolTimetable;
+    const day = new Date(clock.date + 'T12:00:00Z');
+    const weekday = day.getUTCDay();
+    if (weekday > 4) return {classes:[], mode:'holiday'};
+    day.setUTCDate(day.getUTCDate() - weekday);
+    const week = day.toISOString().slice(0,10);
+    const get = path => db.doc(path).get({source:'server'});
+    const modes = await get('weekModes/' + week);
+    const mode = root.WeekModes.dayMode({[week]:modes.data()}, week, weekday);
+    if (mode === 'holiday') return {classes:[], mode};
+    const schedule = await get(mode === 'onsite' ? 'config/subs-onsite-data' : 'config/subs-' + week);
+    const data = schedule.data();
+    if (mode === 'onsite' && !Array.isArray(data?.lessons)) {
+      throw Error('جدول الحصص الحضورية غير متاح.');
+    }
+    const sessions = mode === 'onsite' ? timetable.onsiteSessions(data) : timetable.remoteSessions(root.__FUACC.S);
+    const classes = sessions.flatMap(session => {
+      if (session.day !== weekday) return [];
+      const classId = session.classIds[0];
+      const range = timetable.periodTime(mode, session.period, classId);
+      if (!range) return [];
+      const [start, end] = range.split(' – ').map(lessonMinutes);
+      if (clock.minute < start || clock.minute >= end) return [];
+      const substitute = mode === 'remote' && data?.map?.[session.id]?.t;
+      const teacher = substitute || session.teacher;
+      if (!teacher) return [];
+      return [{teacher, period:session.period, start, range,
+        line:'الحصة ' + session.period + ' | ' + session.subject + ' | ' +
+          timetable.classLabel(mode,classId,data) + ' | ' + range + (substitute ? ' | انتظار' : '')}];
+    });
+    return {classes,mode};
+  }
+
+  async function currentLessonRecipients(clock, plan, owner) {
+    if (!plan.classes.length) return {messages:[],unmatched:[]};
+    const profiles = await db.collection('teacherProfiles').where('active','==',true).get({source:'server'});
+    const accounts = new Map();
+    for (const profile of profiles.docs) {
+      const {scheduleName, loginDisabled} = profile.data();
+      if (!scheduleName || loginDisabled === true) continue;
+      if (!accounts.has(scheduleName)) accounts.set(scheduleName, []);
+      accounts.get(scheduleName).push(profile.id);
+    }
+    const groups = new Map();
+    const unmatched = new Set();
+    for (const session of plan.classes) {
+      const uids = accounts.get(session.teacher);
+      if (uids?.length !== 1) { unmatched.add(session.teacher); continue; }
+      const key = 'lesson-' + clock.date + '-' + plan.mode + '-' + session.period + '-' + session.start;
+      const ref = db.collection('staffInbox/' + uids[0] + '/messages').doc(key);
+      if (!groups.has(ref.path)) groups.set(ref.path, {ref, lines:new Set(), teacher:session.teacher});
+      groups.get(ref.path).lines.add(session.line);
+    }
+    const messages = [...groups.values()].map(({ref,lines,teacher}) => ({
+      ref, teacher, payload:{
+        title:'تنبيه الحصة الحالية',
+        body:[teacher + '،', 'حصتك الحالية (' + (plan.mode === 'onsite' ? 'حضوري' : 'عن بُعد') + ')', ...lines].join('\n').slice(0,1000),
+        sender:owner
+      }
+    }));
+    return {messages, unmatched:[...unmatched]};
+  }
+
+  async function sendCurrentLessonMessages(messages, owner) {
+    const totals = {sent:0,existing:0,failed:0};
+    for (let offset = 0; offset < messages.length; offset += 8) {
+      const batch = messages.slice(offset,offset + 8);
+      const outcomes = await Promise.all(batch.map(async ({ref,payload}) => {
+        try {
+          return await db.runTransaction(async transaction => {
+            if (auth.currentUser?.uid !== owner || send.hidden) return 'failed';
+            if ((await transaction.get(ref)).exists) return 'existing';
+            transaction.set(ref,{...payload,sentAt:firebase.firestore.FieldValue.serverTimestamp()});
+            return 'sent';
+          });
+        } catch (error) { return 'failed'; }
+      }));
+      for (const result of outcomes) totals[result]++;
+    }
+    return totals;
+  }
+
+  async function openCurrentLesson() {
+    const owner = auth.currentUser?.uid;
+    if (!owner || send.hidden || lessonSending) return;
+    show('إرسال تنبيه الحصة الحالية');
+    const status = document.createElement('p');
+    status.setAttribute('role','status');
+    status.textContent = 'جارٍ تحديد المعلمين من الجدول…';
+    content.append(status);
+    try {
+      const clock = riyadhClock();
+      const plan = await currentLessonPlan(clock);
+      const {messages,unmatched} = await currentLessonRecipients(clock,plan,owner);
+      if (!status.isConnected || !dialog.open || auth.currentUser?.uid !== owner) return;
+      const count = new Set(messages.map(item => item.teacher)).size;
+      status.textContent = count ? 'المعلمون الذين لديهم حصص الآن: ' + count : 'لا توجد حصص حالية مرتبطة بحسابات معلمين.';
+      if (unmatched.length) {
+        const warning = document.createElement('p');
+        warning.textContent = 'أسماء تحتاج مطابقة الحساب بالجدول: ' + unmatched.join('، ');
+        content.append(warning);
+      }
+      if (!count) return;
+      const dispatch = action('إرسال للجميع الآن', async () => {
+        if (lessonSending || auth.currentUser?.uid !== owner || send.hidden) return;
+        lessonSending = true;
+        dispatch.disabled = true;
+        status.textContent = 'جارٍ إرسال التنبيهات…';
+        try {
+          const current = riyadhClock();
+          const freshPlan = await currentLessonPlan(current);
+          const fresh = await currentLessonRecipients(current,freshPlan,owner);
+          const expected = JSON.stringify(messages.map(item => [item.ref.path,item.payload.body]).sort());
+          const actual = JSON.stringify(fresh.messages.map(item => [item.ref.path,item.payload.body]).sort());
+          if (expected !== actual) {
+            dispatch.remove();
+            status.textContent = 'تغيّرت الحصة أو قائمة المستلمين. افتح المراجعة مرة أخرى.';
+            return;
+          }
+          const result = await sendCurrentLessonMessages(fresh.messages,owner);
+          status.textContent = 'أُرسل: ' + result.sent + ' · أُرسل سابقًا: ' + result.existing + ' · تعذّر: ' + result.failed;
+          if (result.failed) dispatch.disabled = false;
+          else root.ActionReminders.set(lessonReminderGroup, []);
+        } catch (error) {
+          status.textContent = 'تعذّر الإرسال. تحقق من الاتصال وحاول مرة أخرى.';
+          dispatch.disabled = false;
+        } finally { lessonSending = false; }
+      });
+      content.append(dispatch);
+    } catch (error) { status.textContent = error.code ? 'تعذّر قراءة جدول الحصص.' : error.message; }
+  }
+
+  async function remindManagerOfCurrentLesson() {
+    if (!lessonSendButton || lessonSendButton.hidden || lessonReminderBusy || document.hidden) return;
+    const owner = auth.currentUser?.uid;
+    if (!owner) return;
+    const now = Date.now();
+    if (now - lessonCheck < 25000) return;
+    lessonCheck = now;
+    lessonReminderBusy = true;
+    try {
+      const clock = riyadhClock();
+      const plan = await currentLessonPlan(clock);
+      const {messages} = await currentLessonRecipients(clock,plan,owner);
+      if (auth.currentUser?.uid !== owner || send.hidden) return;
+      const periods = [...new Set(messages.map(item => item.ref.id))].sort();
+      const key = owner + ':' + periods.join(',');
+      let completed = false;
+      if (periods.length) {
+        const sent = await Promise.all(messages.map(item => item.ref.get({source:'server'})));
+        completed = sent.every(item => item.exists);
+      }
+      if (auth.currentUser?.uid !== owner || send.hidden) return;
+      root.ActionReminders.set(lessonReminderGroup, periods.length && !completed ? [{
+        key, label:'حان وقت إرسال تنبيهات الحصة الحالية للمعلمين',
+        deviceText:'افتح حساب المدير وأرسل تنبيهات الحصة الحالية.',
+        open:openCurrentLesson
+      }] : []);
+    } catch (error) {
+      if (auth.currentUser?.uid === owner) root.ActionReminders.set(lessonReminderGroup, []);
+    } finally { lessonReminderBusy = false; }
+  }
+
   function start() {
     if (!root.firebase?.apps.length) {
       setTimeout(start, 300);
@@ -471,14 +660,19 @@
     }
     auth = firebase.auth();
     db = firebase.firestore();
-    if (send) send.onclick = compose;
+    if (send) {
+      send.onclick = compose;
+      root.setInterval(remindManagerOfCurrentLesson, 30000);
+      document.addEventListener('visibilitychange', remindManagerOfCurrentLesson);
+    }
     auth.onAuthStateChanged(async user => {
       const turn = ++generation;
       stop?.();
       stop = null;
       if (dialog.open) dialog.close();
       content.replaceChildren();
-      if (send) { send.hidden = true; reportButton.hidden = true; whatsappButton.hidden = true; scheduleButton.hidden = true; }
+      if (send) { send.hidden = true; reportButton.hidden = true; whatsappButton.hidden = true; scheduleButton.hidden = true; lessonSendButton.hidden = true; }
+      if (send) root.ActionReminders.set(lessonReminderGroup, []);
       root.ActionReminders.set('staff-broadcasts', []);
       root.ActionReminders.set('staff-inbox', []);
       await root.StaffPush.accountChanged(user).catch(() => {});
@@ -513,7 +707,7 @@
       stop = () => { unsubscribeBroadcasts(); unsubscribeInbox(); };
       if (!send) return;
       const access = await db.doc('staffAccess/' + user.uid).get().catch(() => null);
-      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; whatsappButton.hidden = false; scheduleButton.hidden = false; }
+      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; whatsappButton.hidden = false; scheduleButton.hidden = false; lessonSendButton.hidden = false; lessonCheck = 0; remindManagerOfCurrentLesson(); }
     });
   }
   start();
