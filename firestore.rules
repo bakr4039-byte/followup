@@ -9,7 +9,13 @@ service cloud.firestore {
   function accountabilityRecorder() { return signed() && accountEnabled() && exists(/databases/$(database)/documents/accountabilityRecorders/$(request.auth.uid)) && get(/databases/$(database)/documents/accountabilityRecorders/$(request.auth.uid)).data.active == true; }
   function fullRead() { return staff() && role() in [-1,8] || hasPersonalTasks() && get(/databases/$(database)/documents/personalTasks/$(request.auth.uid)).data.get('reports',false) == true; }
   function legacyStaff(id) { return staff() && (role() in [0,1,2,3] && id.matches(role() == 0 ? 'c1-.*' : role() == 1 ? 'c2-.*' : role() == 2 ? 'c3-.*' : '(ba|cs)-.*') || role() in [4,5,6,7] && get(/databases/$(database)/documents/lessonCatalog/$(id)).data.teacher in get(/databases/$(database)/documents/config/monitors).data.teachers.get('m' + string(role()-4), [])); }
-  function hasPersonalTasks() { return employee() && exists(/databases/$(database)/documents/personalTasks/$(request.auth.uid)) && get(/databases/$(database)/documents/personalTasks/$(request.auth.uid)).data.active == true; }
+  function activePersonalTasks(task) {
+    return task.active == true && (task.get('expiresAt',null) == null || task.expiresAt > request.time);
+  }
+  function hasPersonalTasks() {
+    let path = /databases/$(database)/documents/personalTasks/$(request.auth.uid);
+    return employee() && exists(path) && activePersonalTasks(get(path).data);
+  }
   function lessonRole(id) { return id.matches('c1-.*') ? 0 : id.matches('c2-.*') ? 1 : id.matches('c3-.*') ? 2 : 3; }
   function catalogId(id) { return id.split('@')[0]; }
   function personalResponsible(id) { return hasPersonalTasks() && exists(/databases/$(database)/documents/lessonCatalog/$(catalogId(id))) && lessonRole(id) in get(/databases/$(database)/documents/personalTasks/$(request.auth.uid)).data.responsibilities; }
@@ -196,7 +202,8 @@ service cloud.firestore {
   match /personalTasks/{uid} {
     allow get: if admin() || employee() && uid == request.auth.uid;
     allow list: if admin();
-    allow create,update: if admin() && request.resource.data.keys().hasOnly(['active','responsibilities','monitorTeachers','reports','updatedAt','updatedBy']) &&
+    allow create,update: if admin() && request.resource.data.keys().hasOnly(['active','responsibilities','monitorTeachers','reports','expiresAt','updatedAt','updatedBy']) &&
+      (request.resource.data.get('expiresAt',null) == null || request.resource.data.expiresAt is timestamp) &&
       request.resource.data.active is bool && request.resource.data.get('reports',false) is bool && request.resource.data.responsibilities is list && request.resource.data.responsibilities.size() <= 4 &&
       request.resource.data.responsibilities.hasOnly([0,1,2,3]) && request.resource.data.monitorTeachers is list && request.resource.data.monitorTeachers.size() <= 100 &&
       request.resource.data.updatedAt == request.time && request.resource.data.updatedBy == request.auth.uid &&

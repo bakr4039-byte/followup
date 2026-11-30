@@ -417,7 +417,7 @@ setInterval(schedule,60000);schedule();
       for (const doc of tasks.docs) {
         const task = doc.data();
         const profile = profiles.get(doc.id);
-        if (task.active === true && task.responsibilities?.includes(lesson.role) && profile?.active === true && !profile.loginDisabled) {
+        if (task.active === true && !(task.expiresAt?.toMillis() <= Date.now()) && task.responsibilities?.includes(lesson.role) && profile?.active === true && !profile.loginDisabled) {
           candidates.set(doc.id,profileName(profile) || F.responsibleRoleName(lesson.role));
         }
       }
