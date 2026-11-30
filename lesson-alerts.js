@@ -9,11 +9,11 @@ function riyadhNow(d){
   return {date:g('year')+'-'+g('month')+'-'+g('day'),dow:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(g('weekday')),min:Number(g('hour'))*60+Number(g('minute'))};
 }
 function weekOf(date,dow){const t=new Date(date+'T12:00:00Z');t.setUTCDate(t.getUTCDate()-dow);return t.toISOString().slice(0,10)}
-function startMin(range){const m=/^(\d{1,2}):(\d{2})/.exec(range||'');if(!m)return null;let h=Number(m[1]);if(h<6)h+=12;return h*60+Number(m[2])}
+function startMin(range){const m=/^(\d{1,2}):(\d{2})/.exec(range||'');if(!m)return null;let h=Number(m[1]);if(h<6&&!range.startsWith('0'))h+=12;return h*60+Number(m[2])}
 function todayLessons(o){
   const T=root.SchoolTimetable;if(!T||!o.name||o.mode==='holiday')return [];
   const all=o.mode==='onsite'?T.onsiteSessions(o.onsite):T.remoteSessions(o.remote);
-  return all.filter(s=>s.day===o.day&&s.teacher===o.name).map(s=>{const range=T.periodTime(o.mode,s.period,s.classIds[0]);
+  return all.filter(s=>s.day===o.day&&s.teacher===o.name).map(s=>{const range=T.periodTime(o.mode,s.period,s.classIds[0],o.times?.[s.id]);
     return Object.assign({},s,{mode:o.mode,range,start:startMin(range),cls:T.classLabel(o.mode,s.classIds[0],o.onsite)})}).filter(s=>s.start!=null).sort((a,b)=>a.start-b.start);
 }
 function due(lessons,nowMin){return lessons.filter(s=>s.start-nowMin<=LEAD&&s.start-nowMin>=-5)}
@@ -44,13 +44,13 @@ function showUpcoming(key, description) {
 }
 const api={riyadhNow,weekOf,startMin,todayLessons,due,showUpcoming,LEAD};root.LessonAlerts=api;if(typeof module==='object')module.exports=api;
 if(!root.document||!root.firebase)return;
-let name=null,uid=null,week='',modes={},onsite=null,subs={},loading=null,lastLoaded=0;
+let name=null,uid=null,week='',modes={},onsite=null,subs={},times={},loading=null,lastLoaded=0;
 const DAY_NAMES=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس'];
 // Substitution lessons assigned to this teacher this week (config/subs-<week>: {map:{lessonId:{t:substitute,o:original}}}).
 function mySubstitutions(now){
   const T=root.SchoolTimetable,remote=typeof S!=='undefined'?S:[];if(!T||!name)return [];
   return Object.entries(subs).filter(([,x])=>x&&x.t===name).map(([id,x])=>{const l=remote.find(s=>s.id===id);if(!l)return null;
-    const range=T.periodTime('remote',l.slot+1,l.cls),start=startMin(range);
+    const range=T.periodTime('remote',l.slot+1,l.cls,times[id]),start=startMin(range);
     if(l.day<now.dow||(l.day===now.dow&&start!=null&&start+50<now.min))return null;
     return {day:l.day,start,range,label:'حصة انتظار مسندة إليك: '+l.subj+' · '+T.classLabel('remote',l.cls)+' · '+DAY_NAMES[l.day]+' '+range+(x.o?' · بدلًا من '+x.o:'')}}).filter(Boolean).sort((a,b)=>a.day-b.day||a.start-b.start);
 }
@@ -74,6 +74,7 @@ async function load(){
     modes=m.exists?{[key]:m.data()}:{};
     onsite=o.exists?(root.OnsiteSchedule?.withCoverage(o.data(),coverage.data()?.days)||o.data()):null;
     const sv=sb.exists?sb.data():null;
+    times=sv?.times||{};
     subs=sv?.map&&typeof sv.map==='object'?sv.map:{};
     lastLoaded=Date.now();
   }).catch(()=>{}).finally(()=>{if(loading?.promise===promise)loading=null});
@@ -104,7 +105,7 @@ async function tick(){
   if(key!==week||Date.now()-lastLoaded>=120000)await load();
   if(uid!==account||key!==week||!name)return;
   const mode=root.WeekModes?root.WeekModes.dayMode(modes,week,now.dow):'remote';
-  const lessons = todayLessons({name,mode,day:now.dow,remote:typeof S!=='undefined'?S:[],onsite});
+  const lessons = todayLessons({name,mode,day:now.dow,remote:typeof S!=='undefined'?S:[],onsite,times});
   const upcoming = lessons.filter(lesson => lesson.start >= now.min &&
     (mode !== 'remote' || !subs[lesson.id]?.t || subs[lesson.id].t === name)).map(lesson => ({
     start:lesson.start,label:[lesson.subject,lesson.range,lesson.cls].join(' · ')

@@ -526,7 +526,7 @@ body{padding-bottom:40px}.gate{padding-bottom:56px}.drawer{bottom:32px!important
     <p id="dSub"></p>
   </div>
   <div class="drawer-body">
-    <div class="field"><label for="dLink">رابط الحصة (Zoom)</label><div class="linkrow"><input id="dLink" type="url" inputmode="url" placeholder="https://zoom.us/j/..."><a class="btn" id="dJoin" target="_blank" rel="noopener noreferrer">دخول</a><button class="btn ghost" id="dLinkSave">حفظ الرابط</button></div><label id="dNotifyLinkBox" hidden><input type="checkbox" id="dNotifyLink"> إشعار المعلم عند تغيير الرابط</label></div>
+    <div class="field"><label for="dLink">رابط الحصة (Zoom)</label><div class="linkrow"><input id="dLink" type="url" inputmode="url" placeholder="https://zoom.us/j/..."><a class="btn" id="dJoin" target="_blank" rel="noopener noreferrer">دخول</a><button class="btn ghost" id="dLinkSave">حفظ التغييرات</button></div><fieldset id="dLessonTime" hidden><legend>وقت الحصة بتوقيت الرياض</legend><label>البداية <input id="dStart" type="time"></label> <label>النهاية <input id="dEnd" type="time"></label></fieldset><label id="dNotifyLinkBox" hidden><input type="checkbox" id="dNotifyLink"> إشعار المعلم عند تغيير الرابط أو الوقت</label></div>
     <div class="field"><span class="lbl">حالة الحصة</span><div class="choices" id="dStatus"></div></div>
     <div class="field" id="dReasonF" hidden><span class="lbl">سبب الحالة <small class="note" id="dReasonHint"></small></span><div class="rchips" id="dReason"></div></div>
     <div class="inputs">
@@ -767,6 +767,7 @@ const state={week:CUR_WEEK,archive:null,phones:{},from:0,to:4,view:'schedule',su
 window.__FUACC={state,S,toast:t=>toast(t)}; // للمساءلات (accountability-admin.js?v=admin-scope-20261130)
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const lessonSlot=(s,w=state.week)=>{const range=state.lessonTimes?.[w]?.[s.id];return window.SchoolTimetable?.validRange(range)?[SLOTS[s.slot][0],...range]:SLOTS[s.slot];};
 const toMin=t=>{const[h,m]=t.split(':').map(Number);return h*60+m};
 
 // Riyadh clock
@@ -852,7 +853,7 @@ function paintSupervisorToday(){
       html+='<div class="daily-filters">'+filters.map(([key,label])=>'<button type="button" class="btn ghost" data-task-filter="'+key+'" aria-pressed="'+(supervisorTaskFilter===key)+'">'+label+' · '+rows.filter(row=>key==='all'||row.stateKey===key).length+'</button>').join('')+'</div>';
       const visible=rows.filter(row=>supervisorTaskFilter==='all'||row.stateKey===supervisorTaskFilter);
       html+=visible.length?'<ul class="daily-task-list">'+visible.map(({lesson,stateKey,label})=>
-        '<li><span><strong>'+esc(lesson.subj)+'</strong><small>'+esc(CLS[lesson.cls]+' · '+lesson.label+' · '+lesson.teacher+' · '+SLOTS[lesson.slot][1]+' – '+SLOTS[lesson.slot][2])+'</small></span><span class="daily-state" data-state="'+stateKey+'">'+label+'</span><button type="button" class="btn" data-task-lesson="'+esc(lesson.id)+'">فتح الحصة</button></li>').join('')+'</ul>':'<p>لا توجد حصص ضمن الاختيار الحالي.</p>';
+        '<li><span><strong>'+esc(lesson.subj)+'</strong><small>'+esc(CLS[lesson.cls]+' · '+lesson.label+' · '+lesson.teacher+' · '+lessonSlot(lesson)[1]+' – '+lessonSlot(lesson)[2])+'</small></span><span class="daily-state" data-state="'+stateKey+'">'+label+'</span><button type="button" class="btn" data-task-lesson="'+esc(lesson.id)+'">فتح الحصة</button></li>').join('')+'</ul>':'<p>لا توجد حصص ضمن الاختيار الحالي.</p>';
     }
   }
   if(host.dataset.content!==html){host.dataset.content=html;host.innerHTML=html}
@@ -935,7 +936,7 @@ function renderReport(){
   state.reportRows=rows;
   {const R=scope().filter(inRange);const sups=state.names.map((n,i)=>({label:n,c:counts(R.filter(s=>s.sup===i))})).filter((x,i)=>(effSup()<0||i===effSup())&&x.c.total);
    $('rCharts').innerHTML=chartsBlock(R,PAL_SCREEN,{sups:sups.length>1?sups:null,cls:sups.length>1?'':'t4'});}
-  $('tbody').innerHTML=rows.map(s=>{const l=state.logs[s.id]||{};const st=ST[l.status];return `<tr class="clickable" data-open="${s.id}"><td>${DAYS[s.day].n}</td><td>${s.label}</td><td class="num">${SLOTS[s.slot][1]} – ${SLOTS[s.slot][2]}</td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td>${esc(s.teacher)}</td><td>${esc(state.names[s.sup])}</td><td><span class="status ${st?st.c:''}">${st?st.t:'لم تُرصد'}</span>${rsnHTML(l)}</td><td class="num">${esc(l.entry||'')}</td><td class="num">${esc(l.present??'')}</td><td class="num">${esc(l.absent??'')}</td><td>${l.recorded==='yes'?'نعم':l.recorded==='no'?'لا':''}</td><td>${starTxt(l)}</td><td class="wrap">${esc(notesFor(l))}</td></tr>`}).join('')||'<tr><td colspan="14" class="empty">لا توجد نتائج.</td></tr>';}
+  $('tbody').innerHTML=rows.map(s=>{const l=state.logs[s.id]||{};const st=ST[l.status];return `<tr class="clickable" data-open="${s.id}"><td>${DAYS[s.day].n}</td><td>${s.label}</td><td class="num">${lessonSlot(s)[1]} – ${lessonSlot(s)[2]}</td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td>${esc(s.teacher)}</td><td>${esc(state.names[s.sup])}</td><td><span class="status ${st?st.c:''}">${st?st.t:'لم تُرصد'}</span>${rsnHTML(l)}</td><td class="num">${esc(l.entry||'')}</td><td class="num">${esc(l.present??'')}</td><td class="num">${esc(l.absent??'')}</td><td>${l.recorded==='yes'?'نعم':l.recorded==='no'?'لا':''}</td><td>${starTxt(l)}</td><td class="wrap">${esc(notesFor(l))}</td></tr>`}).join('')||'<tr><td colspan="14" class="empty">لا توجد نتائج.</td></tr>';}
 // ---------- charts ----------
 const SKEYS=['done','late','absent','tech'];
 const PAL_SCREEN={done:'var(--ok)',late:'var(--warn)',absent:'var(--bad)',tech:'var(--tech)',pending:'var(--idle-soft)',ink:'var(--ink)',muted:'var(--muted)',grid:'var(--line)',surface:'var(--surface)',accent:'var(--accent)',accentSoft:'var(--accent-soft)',brass:'var(--brass)'};
@@ -1061,7 +1062,7 @@ function waLink(t){const ph=normPhone(state.phones[t.name]);return ph?`https://w
 function noteOf(s){return notesFor(state.logs[s.id]).trim()}
 function notedTeachers(){const q=$('tSearch').value.trim();return teachersIn(scope().filter(s=>inRange(s)&&noteOf(s))).filter(t=>!q||t.name.includes(q))}
 function notesPage(list){const n=list.reduce((a,t)=>a+t.ss.length,0);
-  const body=list.map(t=>`<h2>${esc(t.name)} <small style="color:#667;font-weight:400">· ${esc(subjOf(t.ss))} · ${t.ss.length} ملاحظة</small></h2><table><thead><tr><th style="width:13%">اليوم</th><th style="width:11%">الحصة</th><th style="width:16%">الصف / المسار</th><th style="width:14%">المادة</th><th style="width:11%">الحالة</th><th>الملاحظات</th></tr></thead><tbody>${t.ss.map(s=>{const l=state.logs[s.id]||{};const st=ST[l.status];return `<tr><td>${DAYS[s.day].n}<br><small>${DAYS[s.day].h}هـ</small></td><td>${s.label}<br><small>${SLOTS[s.slot][1]} – ${SLOTS[s.slot][2]}</small></td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td class="${st?stCls[l.status]:'idle'}">${st?st.t:'لم تُرصد'}</td><td>${esc(noteOf(s))}</td></tr>`}).join('')}</tbody></table>`).join('')||'<p>لا توجد ملاحظات ضمن الأيام المحددة.</p>';
+  const body=list.map(t=>`<h2>${esc(t.name)} <small style="color:#667;font-weight:400">· ${esc(subjOf(t.ss))} · ${t.ss.length} ملاحظة</small></h2><table><thead><tr><th style="width:13%">اليوم</th><th style="width:11%">الحصة</th><th style="width:16%">الصف / المسار</th><th style="width:14%">المادة</th><th style="width:11%">الحالة</th><th>الملاحظات</th></tr></thead><tbody>${t.ss.map(s=>{const l=state.logs[s.id]||{};const st=ST[l.status];return `<tr><td>${DAYS[s.day].n}<br><small>${DAYS[s.day].h}هـ</small></td><td>${s.label}<br><small>${lessonSlot(s)[1]} – ${lessonSlot(s)[2]}</small></td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td class="${st?stCls[l.status]:'idle'}">${st?st.t:'لم تُرصد'}</td><td>${esc(noteOf(s))}</td></tr>`}).join('')}</tbody></table>`).join('')||'<p>لا توجد ملاحظات ضمن الأيام المحددة.</p>';
   return `<section class="page">${printHeader('المعلمون الذين عليهم ملاحظات',(isMon()||effSup()>=0?scopeLabel()+' · ':'')+`${list.length} معلم · ${n} ملاحظة`)}${body}
   <div class="sign"><div>المتابِع</div><div>وكيل الشؤون التعليمية</div><div>مدير المدرسة<br>حسن بن محمد العمري</div></div>
   <p class="foot">صدر من منصة متابعة الحصص عن بُعد · إعداد وتنفيذ / بكر الدوخي · ${new Date().toLocaleString('ar-SA',{timeZone:'Asia/Riyadh',dateStyle:'medium',timeStyle:'short'})}</p></section>`}
@@ -1072,7 +1073,7 @@ const incOf=t=>t.ss.filter(s=>onTeacher(state.logs[s.id]));
 const repMin=()=>+$('tRepMin').value||3;
 function repeatTeachers(){const q=$('tSearch').value.trim();return teachersIn(scope().filter(inRange)).filter(t=>(!q||t.name.includes(q))&&incOf(t).length>=repMin())}
 function letterPage(t){const inc=incOf(t);
-  const rows=inc.map((s,i)=>{const l=state.logs[s.id];const r=reasonOf(l);return `<tr><td>${i+1}</td><td>${DAYS[s.day].n}<br><small>${DAYS[s.day].h}هـ</small></td><td>${s.label}<br><small>${SLOTS[s.slot][1]} – ${SLOTS[s.slot][2]}</small></td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td class="${stCls[l.status]}">${ST[l.status].t}</td><td>${esc(r?REASONS[r].t:'')}${l.entry?`<br><small>دخول المعلم ${esc(l.entry)}</small>`:''}</td></tr>`}).join('');
+  const rows=inc.map((s,i)=>{const l=state.logs[s.id];const r=reasonOf(l);return `<tr><td>${i+1}</td><td>${DAYS[s.day].n}<br><small>${DAYS[s.day].h}هـ</small></td><td>${s.label}<br><small>${lessonSlot(s)[1]} – ${lessonSlot(s)[2]}</small></td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td class="${stCls[l.status]}">${ST[l.status].t}</td><td>${esc(r?REASONS[r].t:'')}${l.entry?`<br><small>دخول المعلم ${esc(l.entry)}</small>`:''}</td></tr>`}).join('');
   return `<section class="page letter">${printHeader('خطاب تنبيه','بشأن انتظام الحصص عن بُعد')}
   <p class="lt">المكرم الأستاذ/ <b>${esc(staffDisplayName(t.name))}</b> &nbsp;&nbsp; المحترم</p><p>السلام عليكم ورحمة الله وبركاته، وبعد:</p>
   <p>حرصًا على انتظام الحصص عن بُعد في مواعيدها وتحقيق الفائدة لأبنائنا الطلاب، نحيطكم علمًا بأنه رُصد على حصصكم في مادة (${esc(subjOf(t.ss))}) خلال ${esc(rangeText().replace(/^الأسبوع: /,'الأسبوع '))} ${inc.length===1?'حالة واحدة':inc.length===2?'حالتان':`عدد <b>(${inc.length})</b> ${inc.length<11?'حالات':'حالة'}`} على النحو الآتي:</p>
@@ -1117,7 +1118,7 @@ function renderTeachers(){const normal=s=>String(s).normalize('NFKC').replace(/[
   box.innerHTML=`<div class="tdetail-head"><div><h2>${esc(staffDisplayName(sel.name))}</h2><p>${esc(subjOf(sel.ss))} · ${esc(clsOf(sel.ss))}</p></div><div class="filters">${state.downloads?'<button class="btn ghost" id="tPrint">طباعة</button><button class="btn" id="tPdf">تحميل PDF</button>'+(incOf(sel).length?`<button class="btn ghost" id="tLetter">خطاب تنبيه (${incOf(sel).length})</button>`:''):''}${state.role===-1?`<button class="btn ghost" data-document-person="${esc(sel.name)}">التوقيعات والإقرارات</button>`:''}<button class="btn ghost" id="tClose">إغلاق</button></div></div>
   <div class="wa"><label for="tPhone">جوال المعلم</label><input id="tPhone" type="tel" inputmode="tel" placeholder="05xxxxxxxx" value="${esc(state.phones[sel.name]||'')}" ${state.role===-1&&state.isEditor&&state.db?'':'disabled'}>${state.role===-1&&state.isEditor&&state.db?'<button class="btn ghost" id="tPhoneSave">حفظ الرقم</button>':''}<button type="button" class="wabtn" id="tWa" data-wapdf="${esc(sel.name)}" aria-disabled="${waLink(sel)?'false':'true'}" ${waLink(sel)?'':'disabled'}>إرسال التقرير PDF بالواتساب</button><span class="note" id="tWaNote">${waLink(sel)?'يُرسَل التقرير كملف PDF بنفس شكل الطباعة. تظهر قائمة المشاركة ومعها الملف، فاختر واتساب ثم المعلم (في الكمبيوتر يلزم تثبيت تطبيق واتساب لويندوز).':(state.role===-1&&state.isEditor?'أضف رقم الجوال ثم احفظه لتفعيل الإرسال.':'لم يُضف رقم جوال لهذا المعلم بعد (يضيفه المدير).')}</span></div>
   <div class="tstats"><div class="tstat"><span>عدد الحصص</span><b class="num">${c.total}</b></div><div class="tstat s-done"><span>تمت في وقتها</span><b class="num">${c.done}</b></div><div class="tstat s-late"><span>بدأت متأخرة</span><b class="num">${c.late}</b></div><div class="tstat s-absent"><span>لم تُعقد</span><b class="num">${c.absent}</b></div><div class="tstat s-tech"><span>مشكلة تقنية</span><b class="num">${c.tech}</b></div><div class="tstat"><span>لم تُرصد</span><b class="num">${c.pending}</b></div><div class="tstat"><span>متوسط التقييم</span><b class="num">${fmtAvg(c.avg)}</b></div><div class="tstat"><span>نسبة حضور الطلاب</span><b class="num">${c.att==null?'—':c.att+'%'}</b></div></div>
-  <div class="scroll"><table><thead><tr><th>اليوم</th><th>الحصة</th><th>الوقت</th><th>الصف / المسار</th><th>المادة</th><th>الحالة</th><th>دخول المعلم</th><th>حضور</th><th>غياب</th><th>تسجيل</th><th>تقييم</th><th>ملاحظات</th></tr></thead><tbody>${sel.ss.map(s=>{const l=state.logs[s.id]||{};const st=ST[l.status];return `<tr class="clickable" data-open="${s.id}"><td>${DAYS[s.day].n}</td><td>${s.label}</td><td class="num">${SLOTS[s.slot][1]} – ${SLOTS[s.slot][2]}</td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td><span class="status ${st?st.c:''}">${st?st.t:'لم تُرصد'}</span>${rsnHTML(l)}</td><td class="num">${esc(l.entry||'')}</td><td class="num">${esc(l.present??'')}</td><td class="num">${esc(l.absent??'')}</td><td>${l.recorded==='yes'?'نعم':l.recorded==='no'?'لا':''}</td><td>${starTxt(l)}</td><td class="wrap">${esc(notesFor(l))}</td></tr>`}).join('')}</tbody></table></div>`;
+  <div class="scroll"><table><thead><tr><th>اليوم</th><th>الحصة</th><th>الوقت</th><th>الصف / المسار</th><th>المادة</th><th>الحالة</th><th>دخول المعلم</th><th>حضور</th><th>غياب</th><th>تسجيل</th><th>تقييم</th><th>ملاحظات</th></tr></thead><tbody>${sel.ss.map(s=>{const l=state.logs[s.id]||{};const st=ST[l.status];return `<tr class="clickable" data-open="${s.id}"><td>${DAYS[s.day].n}</td><td>${s.label}</td><td class="num">${lessonSlot(s)[1]} – ${lessonSlot(s)[2]}</td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td><span class="status ${st?st.c:''}">${st?st.t:'لم تُرصد'}</span>${rsnHTML(l)}</td><td class="num">${esc(l.entry||'')}</td><td class="num">${esc(l.present??'')}</td><td class="num">${esc(l.absent??'')}</td><td>${l.recorded==='yes'?'نعم':l.recorded==='no'?'لا':''}</td><td>${starTxt(l)}</td><td class="wrap">${esc(notesFor(l))}</td></tr>`}).join('')}</tbody></table></div>`;
   box.querySelector('.tstats').insertAdjacentHTML('beforebegin',staffSettingsField());bindStaffSettings(sel.name);
   box.querySelector('.tstats').insertAdjacentHTML('afterend',chartsBlock(sel.ss,PAL_SCREEN,{cls:'t4',only:['donut','days','att','rating','reasons']}));
   if($('tLetter'))$('tLetter').onclick=()=>printLetters('print',[sel]);
@@ -1203,7 +1204,7 @@ table{width:100%;border-collapse:collapse;font-size:11px}th,td{border:1px solid 
 const stCls={done:'ok',late:'late',absent:'bad',tech:'tech'};
 function printHeader(title,sub){return `<div class="hdr"><div class="org">المملكة العربية السعودية<br>وزارة التعليم<br>الإدارة العامة للتعليم بمنطقة الرياض<br>مدارس الصحافة الأهلية – القسم الثانوي</div><div class="ttl"><h1>${esc(title)}</h1><p>${esc(sub)}</p><p>${rangeText()}</p></div></div>`}
 function teacherPage(t,includeCivil=false){const c=tStats(t.ss);const sups=[...new Set(t.ss.map(s=>state.names[s.sup]))].join('، ');
-  const rows=t.ss.map(s=>{const l=state.logs[s.id]||{};const st=ST[l.status];return `<tr><td>${DAYS[s.day].n}<br><small>${DAYS[s.day].h}هـ</small></td><td>${s.label}<br><small>${SLOTS[s.slot][1]} – ${SLOTS[s.slot][2]}</small></td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td class="${st?stCls[l.status]:'idle'}">${st?st.t:'لم تُرصد'}${reasonOf(l)?'<br><small style="color:#667;font-weight:400">'+esc(REASONS[reasonOf(l)].t)+'</small>':''}</td><td>${esc(l.entry||'')}</td><td>${esc(l.present??'')}</td><td>${esc(l.absent??'')}</td><td>${l.recorded==='yes'?'نعم':l.recorded==='no'?'لا':''}</td><td>${rateOf(l)?fmtR(rateOf(l))+' / 5':''}</td><td>${esc(notesFor(l))}</td></tr>`}).join('');
+  const rows=t.ss.map(s=>{const l=state.logs[s.id]||{};const st=ST[l.status];return `<tr><td>${DAYS[s.day].n}<br><small>${DAYS[s.day].h}هـ</small></td><td>${s.label}<br><small>${lessonSlot(s)[1]} – ${lessonSlot(s)[2]}</small></td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td class="${st?stCls[l.status]:'idle'}">${st?st.t:'لم تُرصد'}${reasonOf(l)?'<br><small style="color:#667;font-weight:400">'+esc(REASONS[reasonOf(l)].t)+'</small>':''}</td><td>${esc(l.entry||'')}</td><td>${esc(l.present??'')}</td><td>${esc(l.absent??'')}</td><td>${l.recorded==='yes'?'نعم':l.recorded==='no'?'لا':''}</td><td>${rateOf(l)?fmtR(rateOf(l))+' / 5':''}</td><td>${esc(notesFor(l))}</td></tr>`}).join('');
   return `<section class="page">${printHeader('تقرير متابعة الحصص عن بُعد','ثانوية الصحافة الأهلية')}
   <div class="info"><div><span>اسم المعلم</span><b>${esc(staffDisplayName(t.name))}</b></div>${personnelReportFields(t.name,includeCivil)}<div><span>المواد</span><b>${esc(subjOf(t.ss))}</b></div><div><span>الصفوف / المسارات</span><b>${esc(clsOf(t.ss))}</b></div><div><span>المتابِع</span><b>${esc(sups)}</b></div><div><span>نسبة الانعقاد من المرصود</span><b>${c.logged?pct(c.held,c.logged)+'%':'—'}</b></div><div><span>نسبة تسجيل الحصص</span><b>${c.rec==null?'—':c.rec+'%'}</b></div></div>
   <div class="stats"><div><span>الحصص</span><b>${c.total}</b></div><div><span>تمت في وقتها</span><b class="ok">${c.done}</b></div><div><span>متأخرة</span><b class="late">${c.late}</b></div><div><span>لم تُعقد</span><b class="bad">${c.absent}</b></div><div><span>مشكلة تقنية</span><b class="tech">${c.tech}</b></div><div><span>لم تُرصد</span><b>${c.pending}</b></div><div><span>متوسط التقييم</span><b>${fmtAvg(c.avg)}</b></div><div><span>حضور الطلاب</span><b>${c.att==null?'—':c.att+'%'}</b></div></div>
@@ -1223,7 +1224,7 @@ function generalPage(){const R=onlineLessons().filter(inRange);const c=tStats(R)
   <div class="sign"><div>وكيل الشؤون التعليمية</div><div>منسق المتابعة</div><div>مدير المدرسة<br>حسن بن محمد العمري</div></div></section>`}
 function weekPage(rows){const c=tStats(rows);const sups=(effSup()<0?[0,1,2,3]:[effSup()]).filter(i=>rows.some(s=>s.sup===i));
   const supRows=sups.map(i=>{const x=tStats(rows.filter(s=>s.sup===i));return `<tr><td>${esc(state.names[i])}</td><td>${SUPCLS[i]}</td><td>${x.total}</td><td>${x.logged}</td><td class="ok">${x.done}</td><td class="late">${x.late}</td><td class="bad">${x.absent}</td><td class="tech">${x.tech}</td><td>${pct(x.logged,x.total)}%</td><td>${fmtAvg(x.avg)}</td></tr>`}).join('');
-  const body=rows.map(s=>{const l=state.logs[s.id]||{};const st=ST[l.status];return `<tr><td>${DAYS[s.day].n}</td><td>${s.label}<br><small>${SLOTS[s.slot][1]} – ${SLOTS[s.slot][2]}</small></td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td>${esc(s.teacher)}</td><td class="${st?stCls[l.status]:'idle'}">${st?st.t:'لم تُرصد'}${reasonOf(l)?'<br><small style="color:#667;font-weight:400">'+esc(REASONS[reasonOf(l)].t)+'</small>':''}</td><td>${esc(l.entry||'')}</td><td>${esc(l.present??'')}</td><td>${esc(l.absent??'')}</td><td>${rateOf(l)?fmtR(rateOf(l))+' / 5':''}</td><td>${esc(notesFor(l))}</td></tr>`}).join('')||'<tr><td colspan="11">لا توجد حصص ضمن الفلتر المحدد.</td></tr>';
+  const body=rows.map(s=>{const l=state.logs[s.id]||{};const st=ST[l.status];return `<tr><td>${DAYS[s.day].n}</td><td>${s.label}<br><small>${lessonSlot(s)[1]} – ${lessonSlot(s)[2]}</small></td><td>${CLS[s.cls]}</td><td>${esc(s.subj)}</td><td>${esc(s.teacher)}</td><td class="${st?stCls[l.status]:'idle'}">${st?st.t:'لم تُرصد'}${reasonOf(l)?'<br><small style="color:#667;font-weight:400">'+esc(REASONS[reasonOf(l)].t)+'</small>':''}</td><td>${esc(l.entry||'')}</td><td>${esc(l.present??'')}</td><td>${esc(l.absent??'')}</td><td>${rateOf(l)?fmtR(rateOf(l))+' / 5':''}</td><td>${esc(notesFor(l))}</td></tr>`}).join('')||'<tr><td colspan="11">لا توجد حصص ضمن الفلتر المحدد.</td></tr>';
   return `<section class="page">${printHeader('التقرير الأسبوعي لمتابعة الحصص عن بُعد',isMon()?scopeLabel():effSup()<0?'ثانوية الصحافة الأهلية – جميع المسؤولين':'المسؤول: '+state.names[effSup()])}
   <div class="stats"><div><span>الحصص</span><b>${c.total}</b></div><div><span>تمت في وقتها</span><b class="ok">${c.done}</b></div><div><span>متأخرة</span><b class="late">${c.late}</b></div><div><span>لم تُعقد</span><b class="bad">${c.absent}</b></div><div><span>مشكلة تقنية</span><b class="tech">${c.tech}</b></div><div><span>لم تُرصد</span><b>${c.pending}</b></div><div><span>متوسط التقييم</span><b>${fmtAvg(c.avg)}</b></div><div><span>حضور الطلاب</span><b>${c.att==null?'—':c.att+'%'}</b></div></div>
   ${chartsBlock(rows,PAL_PRINT,{only:['donut','days'],donutPx:120,colH:160})}${chartsBlock(rows,PAL_PRINT,{only:['att','rating','reasons'],cls:'two',lineH:150})}
@@ -1295,7 +1296,7 @@ $('fsBtn').onclick=async()=>{const el=$('boardView');try{if(document.fullscreenE
 // ---------- overdue (ended + 10 min, not logged) ----------
 const dueSeen=new Set();let dueInit=false,dueHide=0,dueExpanded=false;
 function overdueList(){if(state.week!==CUR_WEEK||state.role==null||isMon()||!state.db)return [];const ti=todayIdx();if(ti<0)return [];const now=riyadh().min;
-  return scope().filter(s=>(state.role<0||s.sup===state.role)&&!(state.logs[s.id]&&ST[state.logs[s.id].status])&&(s.day<ti||(s.day===ti&&now>=toMin(SLOTS[s.slot][2])+10)))}
+  return scope().filter(s=>(state.role<0||s.sup===state.role)&&!(state.logs[s.id]&&ST[state.logs[s.id].status])&&(s.day<ti||(s.day===ti&&now>=toMin(lessonSlot(s)[2])+10)))}
 window.__FUACC.overdueLessons = () => onlineWeek() ? overdueList().map(s => ({
   id:s.id, role:s.sup, week:state.week, label:DAYS[s.day].n + ' · ' + s.label + ' · ' + s.subj + ' · ' + s.teacher
 })) : [];
@@ -1367,8 +1368,8 @@ window.__FUACC.todayReadiness = () => {
   }
   const rows=onlineLessons(CUR_WEEK).filter(s=>s.day===day);
   const label=s=>CLS[s.cls]+' · '+s.label+' · '+s.subj+' · '+s.teacher;
-  result.missing=todayLinksReady?rows.filter(s=>clock.min<toMin(SLOTS[s.slot][2])&&!safeUrl(state.links[s.id])).map(s=>({id:s.id,label:label(s)})):null;
-  result.active=rows.filter(s=>clock.min>=toMin(SLOTS[s.slot][1])&&clock.min<toMin(SLOTS[s.slot][2])).map(s=>({id:s.id,label:label(s)}));
+  result.missing=todayLinksReady?rows.filter(s=>clock.min<toMin(lessonSlot(s)[2])&&!safeUrl(state.links[s.id])).map(s=>({id:s.id,label:label(s)})):null;
+  result.active=rows.filter(s=>clock.min>=toMin(lessonSlot(s)[1])&&clock.min<toMin(lessonSlot(s)[2])).map(s=>({id:s.id,label:label(s)}));
   result.overdue=logsReady&&$('banner').dataset.logsError!=='true'?overdueList().filter(s=>s.day===day).length:null;
   return result;
 };
@@ -1414,7 +1415,7 @@ window.__FUACC.todayLinkQuality = () => {
    }
    const stored=state.links[lesson.id];
    if(!stored){
-     if(minute<toMin(SLOTS[lesson.slot][2]))issue(lesson,'رابط الحصة غير موجود');
+     if(minute<toMin(lessonSlot(lesson)[2]))issue(lesson,'رابط الحصة غير موجود');
      continue;
    }
    let url;
@@ -1506,7 +1507,7 @@ if(actual<0||!onlineWeek(CUR_WEEK,actual)||!onlineWeek()||!logsReady||$('banner'
   const more=$('dueMore');if(more)more.onclick=()=>{dueExpanded=!dueExpanded;renderDue()};
   const nb=$('dueNotif');if(nb)nb.onclick=async()=>{try{const r=await Notification.requestPermission();toast(r==='granted'?'تم تفعيل الإشعارات':'لم تُفعّل الإشعارات')}catch(e){}renderDue()}}
 // ---------- admin: staff follow-up ----------
-function isDue(s){if(state.week<CUR_WEEK)return true;if(state.week>CUR_WEEK)return false;const ti=todayIdx();if(ti<0)return true;return s.day<ti||(s.day===ti&&riyadh().min>=toMin(SLOTS[s.slot][2]))}
+function isDue(s){if(state.week<CUR_WEEK)return true;if(state.week>CUR_WEEK)return false;const ti=todayIdx();if(ti<0)return true;return s.day<ti||(s.day===ti&&riyadh().min>=toMin(lessonSlot(s)[2]))}
 const monDone=l=>!!l&&(Number(l.ratingMon)>0||!!(splitNotes(l).notesAdm||'').trim());
 let staffDirectory,staffTasks,staffMonitorReadStarted=false;
 function loadStaffMonitors(){
@@ -1681,14 +1682,14 @@ function fitEmbeddedLessonDrawer(){
 }
 let stopEmbeddedLessonFit;
 async function openDrawer(id){if(!onlineWeek(state.week,byId[id]?.day)){toast("جدول عن بُعد غير مفعّل لهذا الأسبوع");return;}flushNotes();noteMsg('');const s=byId[id];state.open=id;const l=state.logs[id]||{};state.draft={status:l.status||'',recorded:l.recorded||'',rating:l.rating||0,ratingMon:l.ratingMon||0,reason:reasonOf(l)};
-  $('dTitle').textContent=s.subj;$('dSub').textContent=`${s.teacher} · ${CLS[s.cls]} · ${DAYS[s.day].n} ${DAYS[s.day].h}هـ · الحصة ${s.label} (${SLOTS[s.slot][1]} – ${SLOTS[s.slot][2]}) · ${state.names[s.sup]}`;
+  $('dTitle').textContent=s.subj;$('dSub').textContent=`${s.teacher} · ${CLS[s.cls]} · ${DAYS[s.day].n} ${DAYS[s.day].h}هـ · الحصة ${s.label} (${lessonSlot(s)[1]} – ${lessonSlot(s)[2]}) · ${state.names[s.sup]}`;
   $('dLink').value=state.links[id]||'';paintJoin();$('dEntry').value=l.entry||'';$('dPresent').value=l.present??'';$('dAbsent').value=l.absent??'';{const p=splitNotes(l);$('nVC').value=p.notesVC;$('nSup').value=p.notesSup;$('nAdm').value=p.notesAdm;paintCombined()}
   $('dWho').textContent='';if(l.updatedAt){let who='';if(l.updatedBy&&state.user){try{const ps=await state.user.profiles([l.updatedBy]);who=ps[l.updatedBy]?.name||''}catch(e){}}
     $('dWho').textContent=`آخر تحديث: ${new Date(l.updatedAt).toLocaleString('ar-SA',{timeZone:'Asia/Riyadh',weekday:'long',hour:'numeric',minute:'2-digit'})}${who?' · بواسطة '+who:''}`}
   const notMine=state.role==null||(state.role>=0&&s.sup!==state.role);
   const ro=!state.db||!state.canWrite||notMine;
   const monOk=isMon()&&monTeachers(state.role).has(s.teacher);
-  if(notMine&&state.role!=null)$('dWho').textContent=($('dWho').textContent?$('dWho').textContent+' · ':'')+(isMon()?(monOk?'صلاحيتك: تقييم المشرف وملاحظاته فقط':'هذا المعلم ليس ضمن معلميك (عرض فقط)'):'هذه الحصة من مسؤولية '+state.names[s.sup]+' (عرض فقط)');['dEntry','dPresent','dAbsent','nVC','nSup','dLink'].forEach(x=>$(x).disabled=ro);const admOk=!!state.db&&state.canWrite&&(state.role===-1||monOk);$('nAdm').disabled=!admOk;$('drawer').classList.toggle('monmode',isMon());$('drawer').classList.toggle('supmode',isSupRole(state.role)||isRep());{const vis=notePartsFor();NOTE_PARTS.forEach(([k,,el])=>$(el).closest('.field').classList.toggle('hidef',!vis.includes(k)))}$('dLink').disabled=ro||state.role!==-1;$('dLinkSave').hidden=state.role!==-1;$('dLinkSave').disabled=ro;$('dNotifyLinkBox').hidden=state.role!==-1;$('dNotifyLink').checked=false;$('dSave').disabled=ro&&!monOk;$('dAttendance').disabled=ro;$('dClear').disabled=state.role!==-1||!state.logs[id];
+  if(notMine&&state.role!=null)$('dWho').textContent=($('dWho').textContent?$('dWho').textContent+' · ':'')+(isMon()?(monOk?'صلاحيتك: تقييم المشرف وملاحظاته فقط':'هذا المعلم ليس ضمن معلميك (عرض فقط)'):'هذه الحصة من مسؤولية '+state.names[s.sup]+' (عرض فقط)');['dEntry','dPresent','dAbsent','nVC','nSup','dLink'].forEach(x=>$(x).disabled=ro);const admOk=!!state.db&&state.canWrite&&(state.role===-1||monOk);$('nAdm').disabled=!admOk;$('drawer').classList.toggle('monmode',isMon());$('drawer').classList.toggle('supmode',isSupRole(state.role)||isRep());{const vis=notePartsFor();NOTE_PARTS.forEach(([k,,el])=>$(el).closest('.field').classList.toggle('hidef',!vis.includes(k)))}$('dLink').disabled=ro||state.role!==-1;$('dLinkSave').hidden=state.role!==-1;$('dLinkSave').disabled=ro;$('dNotifyLinkBox').hidden=state.role!==-1;$('dNotifyLink').checked=false;$('dLessonTime').hidden=state.role!==-1;$('dStart').value=lessonSlot(s)[1].padStart(5,'0');$('dEnd').value=lessonSlot(s)[2].padStart(5,'0');$('dSave').disabled=ro&&!monOk;$('dAttendance').disabled=ro;$('dClear').disabled=state.role!==-1||!state.logs[id];
   paintDraft();$('scrim').hidden=false;$('drawer').hidden=false;
   stopEmbeddedLessonFit?.();
   stopEmbeddedLessonFit=fitEmbeddedLessonDrawer();
@@ -1716,6 +1717,10 @@ $('dLinkSave').onclick=async()=>{
   const url=value.slice(0,500);
   const label=lesson.subj+' · '+CLS[lesson.cls]+' · '+lesson.label;
   const substitutions=db.doc(subsDoc(week));
+  const range=[$('dStart').value,$('dEnd').value];
+  if(!SchoolTimetable.validRange(range)){toast('حدد بداية ونهاية صالحتين للحصة.');return;}
+  const defaultRange=SLOTS[lesson.slot].slice(1).map(time=>time.padStart(5,'0'));
+
   save.disabled=true;
   try {
     let recipient=null;
@@ -1729,32 +1734,50 @@ $('dLinkSave').onclick=async()=>{
     const outcome=await db.runTransaction(async tx=>{
       const previous=await tx.get(ref);
       const previousLegacy=!previous.exists&&legacy ? await tx.get(legacy) : null;
-      const oldUrl=previous.data()?.url||previousLegacy?.data()?.url||'';
+      const oldUrl=(previous.exists?previous.data()?.url:previousLegacy?.data()?.url)||'';
       if(firebase.auth().currentUser?.uid!==user.uid||state.role!==-1)throw Error('تغيّر الحساب.');
-      if(oldUrl===url)return {changed:false};
+      const settings=(await tx.get(substitutions)).data()||{};
+      if(!onlineWeek(week,lesson.day))throw Error('هذه الحصة ليست عن بُعد.');
+      const times={...settings.times};
+      const before=SchoolTimetable.validRange(times[id])?times[id]:defaultRange;
+      const timeChanged=before.join()!==range.join();
+      const linkChanged=oldUrl!==url;
+      if(!timeChanged&&!linkChanged)return {changed:false};
+      if(timeChanged){
+        const teacher=effT(lesson,settings.map||{});
+        const overlap=S.some(other=>{
+          if(other.id===id||other.day!==lesson.day)return false;
+          if(other.cls!==lesson.cls&&(!teacher||effT(other,settings.map||{})!==teacher))return false;
+          const otherRange=SchoolTimetable.validRange(times[other.id])?times[other.id]:SLOTS[other.slot].slice(1);
+          return toMin(range[0])<toMin(otherRange[1])&&toMin(otherRange[0])<toMin(range[1]);
+        });
+        if(overlap&&range.join()!==defaultRange.join())throw Error('الموعد يتداخل مع حصة أخرى للمعلم أو الفصل.');
+        if(range.join()===defaultRange.join())delete times[id];else times[id]=range;
+      }
       let message=null;
       if(notify){
         if(!recipient)throw Error('تعذّر تحديد حساب المعلم. احفظ دون إشعار أو راجع ربط حسابه.');
-        const assigned=effT(lesson,(await tx.get(substitutions)).data()?.map||{});
+        const assigned=effT(lesson,settings.map||{});
         const profile=(await tx.get(recipient)).data(), employee=(await tx.get(db.doc('employeeProfiles/'+recipient.id))).data();
         if(!profile?.active||profile.loginDisabled||employee?.loginDisabled||profile.scheduleName!==assigned)throw Error('تغيّر المعلم المكلّف أو حالة حسابه. افتح الحصة مجددًا.');
         message=db.doc('staffInbox/'+recipient.id+'/messages/link-'+audit.id);
       }
       const updatedAt=new Date().toISOString();
-      tx.set(ref,{url,week,updatedAt});
-      if(legacy){
+      if(timeChanged)tx.set(substitutions,{...settings,times});
+      if(linkChanged)tx.set(ref,{url,week,updatedAt});
+      if(linkChanged&&legacy){
         if(url)tx.set(legacy,{url,updatedAt});else tx.delete(legacy);
       }
-      tx.set(audit,{at:firebase.firestore.FieldValue.serverTimestamp(),uid:user.uid,section:'روابط الحصص',
-        action:url?(oldUrl?'تعديل':'إنشاء'):'مسح الرابط',target:label.slice(0,160),path});
-      if(message)tx.set(message,{title:url?'تحديث رابط الحصة':'إزالة رابط الحصة',
-        body:(label+' · '+addDays(week,lesson.day)+'\n'+(url?'افتح جدولك على المنصة للوصول إلى الرابط المحدّث.':'أزيل رابط الحصة. راجع جدولك على المنصة.')).slice(0,1000),
+      tx.set(audit,{at:firebase.firestore.FieldValue.serverTimestamp(),uid:user.uid,section:timeChanged?'مواعيد الحصص':'روابط الحصص',
+        action:timeChanged?'تعديل الموعد':url?(oldUrl?'تعديل':'إنشاء'):'مسح الرابط',target:(timeChanged?label+' · '+before.join('–')+' ← '+range.join('–'):label).slice(0,160),path:timeChanged?substitutions.path:path});
+      if(message)tx.set(message,{title:timeChanged?'تحديث موعد الحصة':url?'تحديث رابط الحصة':'إزالة رابط الحصة',
+        body:(label+' · '+addDays(week,lesson.day)+'\n'+(timeChanged?'الموعد الجديد: '+range.join(' – ')+' بتوقيت الرياض. ': '')+(linkChanged?(url?'افتح جدولك على المنصة للوصول إلى الرابط المحدّث.':'أزيل رابط الحصة. راجع جدولك على المنصة.'):'راجع جدولك على المنصة.')).slice(0,1000),
         sender:user.uid,sentAt:firebase.firestore.FieldValue.serverTimestamp()});
       return {changed:true,notified:!!message};
     });
     if(state.week===week&&firebase.auth().currentUser?.uid===user.uid){
       if(url)state.links[id]=url;else delete state.links[id];
-      toast(outcome.notified?'تم حفظ الرابط وإرسال الإشعار':outcome.changed?'تم حفظ الرابط':'الرابط محفوظ بالفعل');render();
+      toast(outcome.notified?'تم حفظ التغييرات وإرسال الإشعار':outcome.changed?'تم حفظ التغييرات':'لا توجد تغييرات');render();
     }
   }catch(error){toast(error.code?'تعذّر حفظ الرابط':error.message||'تعذّر حفظ الرابط');}
   finally{if(state.open===id&&state.role===-1&&state.canWrite)save.disabled=false;}
@@ -1833,14 +1856,14 @@ function buildImport(){const M=IMP.map,cell=(r,k)=>M[k]>=0?r[M[k]]:'';const thr=
     if(cand.length>1&&it.raw.title){const tt=normAr(it.raw.title);const c2=cand.filter(s=>tt.includes(normAr(s.subj))||tt.includes(normAr(CLS[s.cls])));if(c2.length)cand=c2}
     if(cand.length>1&&ref!=null)cand=[...cand].sort((a,b)=>Math.abs(toMin(SLOTS[a.slot][1])-ref)-Math.abs(toMin(SLOTS[b.slot][1])-ref));
     const s=cand.find(x=>!used.has(x.id))||cand[0];if(used.has(s.id)){it.why='مكرر لحصة أخرى في الملف';it.s=s;return it}used.add(s.id);it.s=s;
-    const pr=num(cell(r,'present')),la=num(cell(r,'late')),ab=num(cell(r,'absent'));const startRef=base==='file'&&st!=null?st:toMin(SLOTS[s.slot][1]);
+    const pr=num(cell(r,'present')),la=num(cell(r,'late')),ab=num(cell(r,'absent'));const startRef=base==='file'&&st!=null?st:toMin(lessonSlot(s)[1]);
     const parts=[];let status,reason='';
     if(en!=null){const delay=en-startRef;status=delay>thr?'late':'done';if(status==='late')reason='tlate';parts.push(`دخل المعلم ${hm(en)}${delay>thr?` (بعد ${delay} دقيقة)`:''}`);it.entry=hm(en)}
     else if(M.entry>=0){status='absent';reason='tabsent';parts.push('لا دخول للمعلم في فيوكلاس')}
     else status=(pr||0)>0?'done':'absent';
-    if(pr!=null||la!=null)parts.push(`حاضر ${pr||0}${la?` + متأخر ${la}`:''}`);if(ab!=null)parts.push(`غائب ${ab}`);if(base==='file'&&st!=null&&st!==toMin(SLOTS[s.slot][1]))parts.push(`موعد الحصة في فيوكلاس ${hm(st)}`);
+    if(pr!=null||la!=null)parts.push(`حاضر ${pr||0}${la?` + متأخر ${la}`:''}`);if(ab!=null)parts.push(`غائب ${ab}`);if(base==='file'&&st!=null&&st!==toMin(lessonSlot(s)[1]))parts.push(`موعد الحصة في فيوكلاس ${hm(st)}`);
     Object.assign(it,{ok:true,status,reason,present:pr==null&&la==null?null:(pr||0)+(la||0),absent:ab,note:parts.join('، ')});
-    if(ref!=null&&Math.abs(ref-toMin(SLOTS[s.slot][1]))>50)it.warn=`الوقت في الملف ${hm(ref)} بعيد عن موعد الحصة ${SLOTS[s.slot][1]}`;
+    if(ref!=null&&Math.abs(ref-toMin(lessonSlot(s)[1]))>50)it.warn=`الوقت في الملف ${hm(ref)} بعيد عن موعد الحصة ${lessonSlot(s)[1]}`;
     const ex=state.logs[s.id];if(ex&&ST[ex.status]){it.exists=true}return it});
   paintImport()}
 function paintImport(){const keep=$('iKeep').checked;const its=IMP.items;const okN=its.filter(i=>i.ok&&!(keep&&i.exists)&&!i.warn).length;
@@ -2056,11 +2079,11 @@ paintWeekNav();
 
 // ===== حصص الانتظار (substitutions): stored per week in config/subs-<week> as {map:{lessonId:{t,o,at,by}}}
 const subsDoc=wk=>'config/subs-'+wk;
-state.subsW={};let unsubSubs=null;
+state.subsW={};state.lessonTimes={};let unsubSubs=null;
 function applySubs(){const m=state.subsW[state.week]||{};S.forEach(s=>{if(s.orig==null)s.orig=s.teacher;const x=m[s.id];s.teacher=x&&x.t?x.t:s.orig;s.sub=!!(x&&x.t)})}
 function subSubs(){if(!state.db)return;if(unsubSubs){try{unsubSubs()}catch(e){}unsubSubs=null}const wk=state.week;
-  unsubSubs=state.db.doc(subsDoc(wk)).onSnapshot(d=>{const v=d.exists&&d.data();state.subsW[wk]=v&&v.map&&typeof v.map==='object'?v.map:{};if(wk===state.week)render();if(!$('sbDrawer').hidden)paintSubs()},()=>{})}
-async function loadSubsWeek(wk){if(state.subsW[wk])return state.subsW[wk];try{const d=await state.db.doc(subsDoc(wk)).get();const v=d.exists&&d.data();state.subsW[wk]=v&&v.map&&typeof v.map==='object'?v.map:{}}catch(e){state.subsW[wk]={}}return state.subsW[wk]}
+  unsubSubs=state.db.doc(subsDoc(wk)).onSnapshot(d=>{const v=d.exists&&d.data();state.lessonTimes[wk]=v?.times||{};state.subsW[wk]=v&&v.map&&typeof v.map==='object'?v.map:{};if(wk===state.week)render();if(!$('sbDrawer').hidden)paintSubs()},()=>{})}
+async function loadSubsWeek(wk){if(state.subsW[wk])return state.subsW[wk];try{const d=await state.db.doc(subsDoc(wk)).get();const v=d.exists&&d.data();state.lessonTimes[wk]=v?.times||{};state.subsW[wk]=v&&v.map&&typeof v.map==='object'?v.map:{}}catch(e){state.subsW[wk]={}}return state.subsW[wk]}
 const origOf=s=>s.orig!=null?s.orig:s.teacher;
 function subsCtx(){const [wk,di]=String($('sbDay').value||'').split('|');return {wk,day:+di,map:state.subsW[wk]||{}}}
 function effT(s,map){const x=map[s.id];return x&&x.t?x.t:origOf(s)}
@@ -2079,7 +2102,7 @@ function paintSubs(){const {wk,day,map}=subsCtx();const abs=$('sbAbs').value;
   const mine=S.filter(s=>s.day===day&&origOf(s)===abs).sort((a,b)=>a.slot-b.slot);
   $('sbRows').innerHTML=!abs?'<p class="empty">اختر المعلم الغائب لعرض حصصه في هذا اليوم.</p>':mine.map(s=>{const x=map[s.id];const c=candidates(s,map);const free=c.filter(o=>o.n===0),part=c.filter(o=>o.n>0);
     const opt=o=>`<option value="${esc(o.t)}" ${x&&x.t===o.t?'selected':''}>${esc(o.t)}${o.n?` — لديه ${o.n} حصص`:' — بدون حصص'}</option>`;
-    return `<div class="sbrow"><div class="sbh"><span>${esc(s.subj)} · ${CLS[s.cls]}</span><small class="num">الحصة ${SLOTS[s.slot][0]} · ${SLOTS[s.slot][1]}–${SLOTS[s.slot][2]}</small></div>
+    return `<div class="sbrow"><div class="sbh"><span>${esc(s.subj)} · ${CLS[s.cls]}</span><small class="num">الحصة ${SLOTS[s.slot][0]} · ${lessonSlot(s)[1]}–${lessonSlot(s)[2]}</small></div>
       ${x&&x.t?`<div class="note">مسندة حالياً إلى <b>${esc(x.t)}</b></div>`:''}
       <div class="sbact"><select data-sbsel="${s.id}"><option value="">— اختر معلم الانتظار —</option>${free.length?`<optgroup label="بدون حصص في هذا اليوم">${free.map(opt).join('')}</optgroup>`:''}${part.length?`<optgroup label="متاح في وقت الحصة">${part.map(opt).join('')}</optgroup>`:''}</select>
       <button class="btn" data-sbsave="${s.id}">إسناد</button>${x&&x.t?`${subWa(s,x,wk)}<button class="btn ghost" data-sbdel="${s.id}">إلغاء</button>`:''}</div>
@@ -2090,11 +2113,11 @@ function paintSubs(){const {wk,day,map}=subsCtx();const abs=$('sbAbs').value;
   $('sbList').innerHTML=list.length?list.map(s=>`<div class="sbrow"><div class="sbh"><span>${esc(map[s.id].t)} <small>بدل ${esc(origOf(s))}</small></span><small class="num">الحصة ${SLOTS[s.slot][0]} · ${esc(s.subj)} · ${CLS[s.cls]}</small></div><div class="sbact">${subWa(s,map[s.id],wk)}<button class="btn ghost" data-sbdel="${s.id}">إلغاء الإسناد</button></div></div>`).join(''):'<p class="note">لا توجد حصص انتظار في هذا اليوم.</p>'}
 function subWa(s,x,wk){if(!x||!x.t)return '';const ph=normPhone(state.phones[x.t]);if(!ph)return `<span class="note">لا يوجد رقم جوال للمعلم ${esc(x.t)}</span>`;
   const d=weekDays(wk)[s.day];const link=safeUrl(state.links[s.id]);
-  const msg=`السلام عليكم أ. ${x.t}\nتم إسناد حصة انتظار لك:\nاليوم: ${d.n} ${d.h}هـ (${d.g.replace(/-/g,'/')}م)\nالحصة: ${SLOTS[s.slot][0]} (${SLOTS[s.slot][1]} – ${SLOTS[s.slot][2]})\nالمادة: ${s.subj} · ${CLS[s.cls]}\nبدل المعلم: ${origOf(s)}${link?`\nرابط الحصة: ${link}`:''}\nشاكرين تعاونكم.`;
+  const msg=`السلام عليكم أ. ${x.t}\nتم إسناد حصة انتظار لك:\nاليوم: ${d.n} ${d.h}هـ (${d.g.replace(/-/g,'/')}م)\nالحصة: ${SLOTS[s.slot][0]} (${lessonSlot(s)[1]} – ${lessonSlot(s)[2]})\nالمادة: ${s.subj} · ${CLS[s.cls]}\nبدل المعلم: ${origOf(s)}${link?`\nرابط الحصة: ${link}`:''}\nشاكرين تعاونكم.`;
   return `<a class="btn" style="width:auto;background:#1f9d55;color:#fff" href="https://wa.me/${ph}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener noreferrer">إشعار بالواتساب</a>`}
 async function saveSub(id,t){const {wk}=subsCtx();const s=byId[id];if(!s||!state.db||!onlineWeek(wk,s.day))return;$('sbMsg').textContent='جارٍ الحفظ…';
   const map=Object.assign({},await loadSubsWeek(wk));if(t)map[id]={t,o:origOf(s),at:new Date().toISOString(),by:state.uid||''};else delete map[id];
-  try{await state.db.doc(subsDoc(wk)).set({map,updatedAt:new Date().toISOString()});state.subsW[wk]=map;$('sbMsg').textContent='';toast(t?'تم حفظ حصة الانتظار':'تم حفظ إلغاء الإسناد');paintSubs();if(wk===state.week)render()}
+  try{await state.db.doc(subsDoc(wk)).set({map,updatedAt:new Date().toISOString()},{mergeFields:['map','updatedAt']});state.subsW[wk]=map;$('sbMsg').textContent='';toast(t?'تم حفظ حصة الانتظار':'تم حفظ إلغاء الإسناد');paintSubs();if(wk===state.week)render()}
   catch(e){console.error(e);$('sbMsg').textContent='تعذّر الحفظ: '+(e&&e.code||e&&e.message||'')}}
 async function openSubs(){if(state.role!==-1||!onlineWeek(state.week,state.day))return;paintSubsDays();await loadSubsWeek(subsCtx().wk);paintSubsAbs();paintSubs();$('sbMsg').textContent='';$('sbScrim').hidden=false;$('sbDrawer').hidden=false;$('sbClose').focus({preventScroll:true})}
 function closeSubs(){$('sbScrim').hidden=true;$('sbDrawer').hidden=true}
@@ -2108,7 +2131,7 @@ $('sbDrawer').addEventListener('click',e=>{const a=e.target.closest('[data-sbsav
 // export
 async function exportCSV(){const dl=state.downloads;if(!dl)return;const head=['اليوم','التاريخ الهجري','الحصة','الوقت','الصف / المسار','المادة','المعلم','المسؤول','الحالة','دخول المعلم','الحضور','الغياب','تسجيل الحصة','التقييم','الملاحظات'];
   const q=v=>`"${String(v??'').replace(/"/g,'""')}"`;
-  const lines=[head.map(q).join(',')].concat(scope().map(s=>{const l=state.logs[s.id]||{};return [DAYS[s.day].n,DAYS[s.day].h,s.label,`${SLOTS[s.slot][1]} - ${SLOTS[s.slot][2]}`,CLS[s.cls],s.subj,s.teacher,state.names[s.sup],ST[l.status]?.t||'لم تُرصد',l.entry||'',l.present??'',l.absent??'',l.recorded==='yes'?'نعم':l.recorded==='no'?'لا':'',rateOf(l)?fmtR(rateOf(l)):'',notesFor(l)].map(q).join(',')}));
+  const lines=[head.map(q).join(',')].concat(scope().map(s=>{const l=state.logs[s.id]||{};return [DAYS[s.day].n,DAYS[s.day].h,s.label,`${lessonSlot(s)[1]} - ${lessonSlot(s)[2]}`,CLS[s.cls],s.subj,s.teacher,state.names[s.sup],ST[l.status]?.t||'لم تُرصد',l.entry||'',l.present??'',l.absent??'',l.recorded==='yes'?'نعم':l.recorded==='no'?'لا':'',rateOf(l)?fmtR(rateOf(l)):'',notesFor(l)].map(q).join(',')}));
   try{await dl.save({filename:`متابعة-الحصص-${DAYS[0].h.replace(/\//g,'-')}.csv`,data:'﻿'+lines.join('\n')})}catch(e){if(e&&e.code!=='cancelled')toast('تعذّر التصدير')}}
 $('exportBtn').onclick=exportCSV;
 
@@ -2183,7 +2206,7 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-profiles.js?v=20261127-tick"></script>
 <script src="school-supervision.js?v=20261127-tick"></script>
 <script src="school-forms.js?v=admin-scope-20261130"></script>
-<script src="school-timetable.js?v=tracking-20261130"></script>
+<script src="school-timetable.js?v=lesson-time-20261130"></script>
 </body>
 <script src="student-attendance.js?v=admin-scope-20261130"></script>
 <script src="activity-log.js?v=20261127-1"></script>
@@ -2192,5 +2215,5 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-audit.js?v=20261127-m48"></script>
 <script src="school-backup.js?v=20261127-1"></script>
 <script src="noor-import.js?v=20261127-1"></script>
-<script src="staff-push.js?v=operations-20261130"></script><script src="staff-notifications.js?v=scheduled-notices-20261130"></script>
+<script src="staff-push.js?v=operations-20261130"></script><script src="staff-notifications.js?v=lesson-time-20261130"></script>
 </html>

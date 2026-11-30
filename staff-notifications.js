@@ -367,7 +367,7 @@
             if (!name) continue;
             const classId = lesson.classIds[0];
             const line = 'الحصة ' + lesson.period + ' | ' + lesson.subject + ' | ' +
-              T.classLabel(mode,classId,plan) + ' | ' + (T.periodTime(mode,lesson.period,classId) || 'الوقت غير محدد') +
+              T.classLabel(mode,classId,plan) + ' | ' + (T.periodTime(mode,lesson.period,classId,substitutions?.data()?.times?.[lesson.id]) || 'الوقت غير محدد') +
               (substitute ? ' | انتظار' : '');
             resolve(name).lessons.push(line);
           }
@@ -653,7 +653,7 @@
 
   function lessonMinutes(time) {
     const [hour, minute] = time.split(':').map(Number);
-    return (hour < 6 ? hour + 12 : hour) * 60 + minute;
+    return (hour < 6 && !time.startsWith('0') ? hour + 12 : hour) * 60 + minute;
   }
 
   async function currentLessonPlan(clock) {
@@ -673,7 +673,7 @@
     const classes = sessions.flatMap(session => {
       if (session.day !== weekday) return [];
       const classId = session.classIds[0];
-      const range = timetable.periodTime(mode, session.period, classId);
+      const range = timetable.periodTime(mode,session.period,classId,data?.times?.[session.id]);
       if (!range) return [];
       const [start, end] = range.split(' – ').map(lessonMinutes);
       if (clock.minute < start || clock.minute >= end) return [];

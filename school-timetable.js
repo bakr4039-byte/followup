@@ -50,8 +50,11 @@ function onsiteDutyTime(part) {
   return '';
 }
 function gradeOf(classId){const m=/^g([123])-/.exec(classId||'');return m?Number(m[1]):0}
-function periodTime(type,period,classId){const t=type==='remote'?REMOTE_TIMES[period-1]:(ONSITE_TIMES[gradeOf(classId)]||[])[period-1];return t?t[0]+' – '+t[1]:''}
-const api={remoteSessions,onsiteSessions,teacherLinks,classLabel,norm,periodTime,gradeOf,onsiteDutyTime};root.SchoolTimetable=api;if(typeof module==='object')module.exports=api;
+function validRange(range){
+  return Array.isArray(range)&&range.length===2&&range.every(time=>typeof time==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(time))&&range[0]<range[1];
+}
+function periodTime(type,period,classId,range){const t=type==='remote'&&validRange(range)?range:type==='remote'?REMOTE_TIMES[period-1]:(ONSITE_TIMES[gradeOf(classId)]||[])[period-1];return t?t[0]+' – '+t[1]:''}
+const api={remoteSessions,onsiteSessions,teacherLinks,classLabel,norm,periodTime,validRange,gradeOf,onsiteDutyTime};root.SchoolTimetable=api;if(typeof module==='object')module.exports=api;
 if(!root.document||!root.__FUACC)return;
 const F=root.__FUACC,$=id=>document.getElementById(id);
 let section=null,btn=null,tab='remote',classSel='',teacherSel='',onsite=null,profiles=null,loading=false,error='',queued=false;
@@ -98,7 +101,7 @@ function gridHtml(type,sessions,data){
   const body=DAYS.map((d,di)=>'<tr><th>'+d+'</th>'+layout.map(c=>{
     if(typeof c==='object')return di===0?'<td class="tt-break tt-'+c.k+'" rowspan="'+DAYS.length+'"><span>'+c.b+'</span></td>':'';
     const here=sessions.filter(s=>s.day===di&&s.period===c);
-    return '<td class="tt-cell">'+(here.length?here.map(s=>'<b>'+esc(s.subject)+'</b><small>'+esc(teacherSel?s.classIds.map(id=>classLabel(type,id,data)).join('، '):s.teacher)+'</small>'+(teacherSel&&type==='onsite'?'<small>'+esc(periodTime(type,s.period,s.classIds[0]))+'</small>':'')).join('<hr>'):'<span class="tt-empty">—</span>')+'</td>'}).join('')+'</tr>').join('');
+    return '<td class="tt-cell">'+(here.length?here.map(s=>'<b>'+esc(s.subject)+'</b><small>'+esc(teacherSel?s.classIds.map(id=>classLabel(type,id,data)).join('، '):s.teacher)+'</small>'+(type==='remote'&&F.state.lessonTimes?.[F.state.week]?.[s.id]?'<small>'+esc(periodTime(type,s.period,s.classIds[0],F.state.lessonTimes[F.state.week][s.id]))+'</small>':'')+(teacherSel&&type==='onsite'?'<small>'+esc(periodTime(type,s.period,s.classIds[0]))+'</small>':'')).join('<hr>'):'<span class="tt-empty">—</span>')+'</td>'}).join('')+'</tr>').join('');
   return '<table class="tt-grid">'+head+'<tbody>'+body+'</tbody></table>';
 }
 function render(){
