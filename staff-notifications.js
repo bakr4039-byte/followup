@@ -162,21 +162,77 @@
     if (!auth?.currentUser && inboxButton.isConnected) inboxButton.remove();
   }).observe(document.body, {childList:true, subtree:true});
 
-  async function loadRecipients(select) {
+  function normalizeWhatsAppNumber(value) {
+    const digits = String(value || '')
+      .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+      .replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+      .replace(/[\s().-]/g, '');
+    if (/^05\d{8}$/.test(digits)) return '966' + digits.slice(1);
+    if (/^5\d{8}$/.test(digits)) return '966' + digits;
+    const international = digits.replace(/^(?:\+|00)/, '');
+    return /^9665\d{8}$/.test(international) || /^(?:\+|00)[1-9]\d{7,14}$/.test(digits)
+      ? international : '';
+  }
+
+  function composeWhatsApp() {
+    if (!auth.currentUser || !send || send.hidden) return;
+    show('إرسال واتساب يدوي');
+    const form = document.createElement('form');
+    form.innerHTML = '<label>المنسوب<select name="recipient" required style="display:block;width:100%"><option value="">اختر المنسوب</option></select></label>' +
+      '<label>نص الرسالة<textarea name="message" required rows="5" maxlength="4000" style="display:block;width:100%"></textarea></label>' +
+      '<p>يفتح واتساب بالنص جاهزًا. راجع حساب الإرسال واضغط إرسال في واتساب أعمال.</p>' +
+      '<button type="submit" disabled>فتح المحادثة</button><p role="status">جارٍ تحميل المنسوبين…</p>';
+    content.append(form);
+    const recipient = form.elements.recipient;
+    const status = form.querySelector('[role="status"]');
+    const open = form.querySelector('button');
+    loadRecipients(recipient, true).then(() => {
+      status.textContent = recipient.options.length > 1 ? '' : 'لا توجد أرقام جوال مسجلة للمنسوبين.';
+      open.disabled = recipient.options.length <= 1;
+    }).catch(() => { status.textContent = 'تعذّر تحميل المنسوبين. حاول مرة أخرى.'; });
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!auth.currentUser || send.hidden) return;
+      const number = recipient.selectedOptions[0]?.dataset.phone;
+      const message = form.elements.message.value.trim();
+      if (!number || !message) {
+        status.textContent = 'اختر المنسوب واكتب نص الرسالة.';
+        return;
+      }
+      root.open('https://wa.me/' + number + '?text=' + encodeURIComponent(message), '_blank', 'noopener,noreferrer');
+    };
+  }
+
+  const whatsappButton = send && action('إرسال واتساب يدوي', composeWhatsApp);
+  if (whatsappButton) {
+    whatsappButton.className = send.className;
+    whatsappButton.hidden = true;
+    send.after(whatsappButton);
+  }
+
+  async function loadRecipients(select, whatsappOnly = false) {
     const sources = profileCollections;
     const lists = await Promise.all(sources.map(path => db.collection(path).where('active', '==', true).get()));
     const recipients = new Map();
     const disabled = new Set();
+    const phones = new Map();
     for (const list of lists) {
       for (const profile of list.docs) {
         const data = profile.data();
         if (data.loginDisabled) disabled.add(profile.id);
+        if (whatsappOnly && !phones.has(profile.id)) {
+          const phone = [data.phone, data.mobile, data.phoneNumber, data.whatsapp].map(normalizeWhatsAppNumber).find(Boolean);
+          if (phone) phones.set(profile.id, phone);
+        }
         const name = data.name || data.displayName || data.username;
         if (name && !recipients.has(profile.id)) recipients.set(profile.id, name);
       }
     }
     for (const [uid, name] of [...recipients].sort((a, b) => a[1].localeCompare(b[1], 'ar'))) {
-      if (!disabled.has(uid)) select.add(new Option(name, uid));
+      if (disabled.has(uid) || (whatsappOnly && !phones.has(uid))) continue;
+      const option = new Option(name, uid);
+      if (whatsappOnly) option.dataset.phone = phones.get(uid);
+      select.add(option);
     }
   }
 
@@ -250,7 +306,7 @@
       stop = null;
       if (dialog.open) dialog.close();
       content.replaceChildren();
-      if (send) { send.hidden = true; reportButton.hidden = true; }
+      if (send) { send.hidden = true; reportButton.hidden = true; whatsappButton.hidden = true; }
       root.ActionReminders.set('staff-broadcasts', []);
       root.ActionReminders.set('staff-inbox', []);
       await root.StaffPush.accountChanged(user).catch(() => {});
@@ -285,7 +341,7 @@
       stop = () => { unsubscribeBroadcasts(); unsubscribeInbox(); };
       if (!send) return;
       const access = await db.doc('staffAccess/' + user.uid).get().catch(() => null);
-      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; }
+      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; whatsappButton.hidden = false; }
     });
   }
   start();
