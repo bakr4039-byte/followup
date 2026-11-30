@@ -199,10 +199,12 @@ function paintReports(){
   const groups=REPORTS.map(g=>({group:g.group,items:g.items.filter(([id])=>$(id))})).filter(g=>g.items.length);
   reports.innerHTML='<div class="au-head"><h2>مركز التقارير</h2><p>كل التقارير القابلة للطباعة في المنصة في مكان واحد. اختر التقرير لينتقل بك إلى القسم الذي يُصدره.</p></div>'+
     groups.map(g=>'<h3 class="au-group">'+esc(g.group)+'</h3><div class="au-cards">'+g.items.map(([id,t,n])=>'<button type="button" class="au-card" data-au-go="'+esc(id)+'"><b>'+esc(t)+'</b><span>'+esc(n)+'</span></button>').join('')+'</div>').join('')+
+    '<h3 class="au-group">الإشعارات</h3><div class="au-cards"><button type="button" class="au-card" data-au-notifications><b>تقرير الإشعارات المرسلة</b><span>سجل الرسائل وحالات التسليم والاطلاع والطباعة</span></button></div>'+
     '<h3 class="au-group">ملخص المنصة</h3><div class="au-cards"><button type="button" class="au-card" data-au-weekly><b>الملخص الأسبوعي للمدير</b><span>صفحة واحدة لكل أسبوع: الرصد والحضور والغياب والإذاعة والإعلانات والعمليات، للطباعة</span></button><button type="button" class="au-card" data-au-summary><b>تقرير ملخص الأقسام</b><span>عدد السجلات والعمليات في كل قسم خلال آخر 30 يومًا، للطباعة</span></button></div>'+'<div id="auWeekly"></div>';
 }
 function onReportClick(e){
   const b=e.target.closest('button');if(!b||!reports.contains(b))return;
+  if(b.hasAttribute('data-au-notifications')){if(managerMode())root.openSentStaffNotificationReport?.();return;}
   if(b.dataset.auGo){const t=$(b.dataset.auGo);if(t){t.click();root.scrollTo({top:0,behavior:'smooth'});}return;}
   if(b.hasAttribute('data-au-weekly')){paintWeekly();const w=$('auWeekly');if(w)w.scrollIntoView({behavior:'smooth',block:'start'});return;}
   if(b.hasAttribute('data-au-weekly-print')){if(!root.ReportKit||!weeklyRows)return;root.ReportKit.open({title:'الملخص الأسبوعي لمدير المدرسة',subtitle:'أسبوع '+hijriDay(weeklyStart),body:'<table><thead><tr><th>البند</th><th>الأسبوع</th><th>ملاحظة</th></tr></thead><tbody>'+weeklyRows.map(r=>'<tr><td>'+esc(r[0])+'</td><td>'+esc(r[1])+'</td><td>'+esc(r[2])+'</td></tr>').join('')+'</tbody></table><p>ملاحظات المدير:</p><p style="min-height:80px;border:1px solid #999"></p>',signatures:['مدير المدرسة']});return;}

@@ -507,12 +507,7 @@
 
   const overdueButton=send&&action('تأكيدات التكليف المتأخرة',overdueConfirmations);
   if(overdueButton){overdueButton.id='staffOverdueConfirmations';overdueButton.hidden=true;overdueButton.className=send.className;send.after(overdueButton);}
-  const reportButton = send && action('تقرير الإشعارات المرسلة', () => history(true));
-  if (reportButton) {
-    reportButton.className = send.className;
-    reportButton.hidden = true;
-    send.after(reportButton);
-  }
+  if (send) root.openSentStaffNotificationReport = () => history(true);
 
   const inboxButton = action('سجل الرسائل الواردة', () => {
     const mobileDialog = inboxButton.closest('dialog');
@@ -1434,7 +1429,7 @@
       stop = null;
       if (dialog.open) dialog.close();
       content.replaceChildren();
-      if (send) { send.hidden = true; reportButton.hidden = true; overdueButton.hidden = true; queueButton.hidden = true; whatsappButton.hidden = true; scheduleButton.hidden = true; lessonSendButton.hidden = true; }
+      if (send) { send.hidden = true; overdueButton.hidden = true; queueButton.hidden = true; whatsappButton.hidden = true; scheduleButton.hidden = true; lessonSendButton.hidden = true; }
       if (send) { updateLessonSummary(null); root.ActionReminders.set(lessonReminderGroup, []); }
       root.ActionReminders.set('staff-broadcasts', []);
       root.ActionReminders.set('staff-inbox', []);
@@ -1470,7 +1465,7 @@
       stop = () => { unsubscribeBroadcasts(); unsubscribeInbox(); };
       if (!send) return;
       const access = await db.doc('staffAccess/' + user.uid).get().catch(() => null);
-      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; overdueButton.hidden = false; queueButton.hidden = false; whatsappButton.hidden = false; scheduleButton.hidden = false; lessonSendButton.hidden = false; lessonCheck = 0; remindManagerOfCurrentLesson(); }
+      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; overdueButton.hidden = false; queueButton.hidden = false; whatsappButton.hidden = false; scheduleButton.hidden = false; lessonSendButton.hidden = false; lessonCheck = 0; remindManagerOfCurrentLesson(); }
     });
   }
   start();
