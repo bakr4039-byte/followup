@@ -368,6 +368,40 @@
 
   const confirmationMinutes=60;
   function confirmationDeadline(message){return new Date(message.sentAt.toMillis()+confirmationMinutes*60000);}
+  async function loadUnconfirmed(since,until,alive,overdueOnly){
+      const accounts=document.createElement('select');
+      await loadRecipients(accounts);
+      const rows=[];
+      const users=[...accounts.options];
+      for(let offset=0;offset<users.length;offset+=5){
+        if(!alive())return;
+        await Promise.all(users.slice(offset,offset+5).map(async account=>{
+          let query=db.collection('staffInbox/'+account.value+'/messages').where('sentAt','>=',since);
+          if(until)query=query.where('sentAt','<',until);
+          const base=query.orderBy('sentAt','desc').limit(40);
+          let cursor;
+          while(alive()){
+            const batch=await (cursor?base.startAfter(cursor):base).get({source:'server'});
+            const overdue=batch.docs.filter(doc=>assignmentKind(doc.ref)&&(!overdueOnly||confirmationDeadline(doc.data())<=new Date()));
+            await Promise.all(overdue.map(async doc=>{
+              if(!(await doc.ref.collection('receipts').doc('accepted').get({source:'server'})).exists)rows.push({...doc.data(),ref:doc.ref,recipient:account.text,personal:true});
+            }));
+            if(batch.size<40)break;
+            cursor=batch.docs.at(-1);
+          }
+        }));
+      }
+    return rows;
+  }
+  if(send)root.unconfirmedStaffAssignmentsForDate=async(date,alive)=>{
+    const owner=auth.currentUser?.uid;
+    if(!owner||send.hidden)throw Error('متاح للمدير فقط.');
+    const since=new Date(date+'T00:00:00+03:00');
+    const active=()=>alive()&&!send.hidden&&auth.currentUser?.uid===owner;
+    const rows=await loadUnconfirmed(since,new Date(+since+86400000),active,false);
+    if(!active())throw Error('تغيّر الحساب.');
+    return rows;
+  };
   async function overdueConfirmations() {
     const owner=auth.currentUser?.uid;
     if(!owner||send.hidden)return;
@@ -405,26 +439,7 @@
     }).catch(()=>{policyStatus.textContent='تعذّر تحميل إعداد التصعيد.';});
     const alive=()=>status.isConnected&&dialog.open&&auth.currentUser?.uid===owner;
     try{
-      const accounts=document.createElement('select');
-      await loadRecipients(accounts);
-      const since=new Date(Date.now()-7*86400000), rows=[];
-      const users=[...accounts.options];
-      for(let offset=0;offset<users.length;offset+=5){
-        if(!alive())return;
-        await Promise.all(users.slice(offset,offset+5).map(async account=>{
-          const base=db.collection('staffInbox/'+account.value+'/messages').where('sentAt','>=',since).orderBy('sentAt','desc').limit(40);
-          let cursor;
-          while(alive()){
-            const batch=await (cursor?base.startAfter(cursor):base).get({source:'server'});
-            const overdue=batch.docs.filter(doc=>assignmentKind(doc.ref)&&confirmationDeadline(doc.data())<=new Date());
-            await Promise.all(overdue.map(async doc=>{
-              if(!(await doc.ref.collection('receipts').doc('accepted').get({source:'server'})).exists)rows.push({...doc.data(),ref:doc.ref,recipient:account.text,personal:true});
-            }));
-            if(batch.size<40)break;
-            cursor=batch.docs.at(-1);
-          }
-        }));
-      }
+      const rows=await loadUnconfirmed(new Date(Date.now()-7*86400000),null,alive,true);
       if(!alive())return;
       rows.sort((a,b)=>a.sentAt.toMillis()-b.sentAt.toMillis());
       status.textContent=rows.length?'تكليفات بلا تأكيد بعد مهلة ٦٠ دقيقة: '+rows.length:'لا توجد تأكيدات متأخرة خلال آخر ٧ أيام.';

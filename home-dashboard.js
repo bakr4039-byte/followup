@@ -58,7 +58,7 @@ function ensure(){
       return;
     }
     const operation=e.target.closest('[data-operation]');
-    if(operation){const id=operation.dataset.operation;if(['followup','daily','readiness','personnel','accountAudit','scheduleAudit','scheduleEdition','lessonExceptions'].includes(id))root.ManagerOperations?.[id]?.();return}
+    if(operation){const id=operation.dataset.operation;if(['followup','daily','readiness','personnel','accountAudit','scheduleAudit','scheduleEdition','lessonExceptions','health'].includes(id))root.ManagerOperations?.[id]?.();return}
     const reminder=e.target.closest('[data-remind]');
     if(reminder){root.ManagerOperations?.remindLesson(reminder.dataset.remind);return}
     const overdue=e.target.closest('[data-overdue]');
@@ -91,6 +91,7 @@ function todo(){
 const OPERATIONS = [
   ['followup','متابعة الطلبات المعلقة'],
   ['daily','ملخص نهاية الدوام'],
+  ['health','لوحة الأعطال'],
   ['readiness','جاهزية إشعارات الأجهزة'],
   ['personnel','ملف المنسوب'],
   ['accountAudit','تدقيق الحسابات والجداول'],
@@ -266,7 +267,7 @@ setInterval(schedule,60000);schedule();
       select.replaceChildren(new Option(placeholder,''));
       for(const value of [...new Set(values)].sort((a,b)=>a.localeCompare(b,'ar')))select.add(new Option(value,value));
     };
-    let request=0, data=null, loadedDate='';
+    let request=0, data=null, loadedDate='', gaps=null, confirmations=null;
     const paint=()=>{
       if(!data)return;
       const rows=data.rows.filter(row=>(!group.value||row.group===group.value)&&(!supervisor.value||row.supervisor===supervisor.value));
@@ -280,6 +281,16 @@ setInterval(schedule,60000);schedule();
       }else{
         results.append(node('p',data.mode==='onsite'?'دوام حضوري. سجل الحضور متاح في قسم حضور الطلاب.':'اليوم إجازة.'));
       }
+      if(data.mode==='onsite'){
+        results.append(node('h3','المناوبات غير المغطاة'));
+        if(gaps===null)results.append(node('p','بيانات المناوبات غير متاحة لهذا اليوم.'));
+        else if(!gaps.length)results.append(node('p','لا توجد مناوبات غير مغطاة في الجدول المسجل.'));
+        else for(const gap of gaps)results.append(node('p',gap));
+      }
+      results.append(node('h3','تكليفات أُرسلت هذا اليوم ولم تُؤكّد'));
+      if(confirmations===null)results.append(node('p','تعذّر تحميل التأكيدات.'));
+      else if(!confirmations.length)results.append(node('p','لا توجد تكليفات معلقة لهذا اليوم.'));
+      else results.append(table(['المنسوب','التكليف','وقت الإرسال'],confirmations.map(row=>[row.recipient,row.title,format(row.sentAt)])));
       const finished=closed.filter(item=>dayOf(item.date)===loadedDate);
       results.append(node('h3','الطلبات المدرسية المغلقة في هذا اليوم ('+finished.length+')'));
       for(const item of finished)results.append(node('p',item.title+' · '+format(item.date)));
@@ -291,7 +302,12 @@ setInterval(schedule,60000);schedule();
       try{
         const next=await F.dailyRecording(selected);
         if(!ui.current()||turn!==request)return;
-        data=next;loadedDate=selected;
+        const [duty,waiting]=await Promise.all([
+          next.mode==='onsite'?F.dailyDutyGaps(selected).catch(()=>null):null,
+          root.unconfirmedStaffAssignmentsForDate?.(selected,()=>ui.current()&&turn===request).catch(()=>null)
+        ]);
+        if(!ui.current()||turn!==request)return;
+        data=next;loadedDate=selected;gaps=duty;confirmations=waiting??null;
         orderedOptions(group,next.rows.map(row=>row.group),'كل الفصول');
         orderedOptions(supervisor,next.rows.map(row=>row.supervisor),'كل المشرفين');
         group.disabled=supervisor.disabled=!next.rows.length;
@@ -672,7 +688,32 @@ setInterval(schedule,60000);schedule();
       field.onchange=draw;content.append(label('الحصة',field),form);draw();
     }catch(error){if(ui.current())ui.status.textContent=error.message||'تعذّر فتح استثناءات الحصص.';}
   }
-  root.ManagerOperations = {remindLesson, followup:() => showFollowup(false), daily:() => showFollowup(true), readiness:showReadiness,personnel,accountAudit,scheduleAudit,scheduleEdition,lessonExceptions};
+  async function health(){
+    const ui=open('لوحة الأعطال');
+    if(!ui)return;
+    try{
+      const [schedule,push,logs]=await Promise.all([
+        db().doc('config/ops-health-scheduler').get({source:'server'}),
+        db().collection('config').orderBy(firebase.firestore.FieldPath.documentId(),'desc').startAt('ops-push-failure-\uf8ff')
+          .endAt('ops-push-failure-').limit(30).get({source:'server'}),
+        db().collection('activityLog').orderBy('at','desc').limit(150).get({source:'server'})
+      ]);
+      if(!ui.current())return;
+      const scheduler=schedule.data()||{};
+      const success=timestamp(scheduler.lastSuccess);
+      ui.status.textContent=validDate(success)&&Date.now()-success.getTime()>5*60000?'لم تُسجّل دورة ناجحة خلال آخر خمس دقائق.':'حالة خدمات المنصة';
+      content.append(node('h3','جدولة الإشعارات'),node('p','آخر تشغيل ناجح: '+format(scheduler.lastSuccess)),
+        node('p','آخر خطأ مسجّل: '+format(scheduler.lastFailure)+' · '+(scheduler.failureCode||'—')));
+      content.append(node('h3','تعذّر إرسال تنبيهات الأجهزة'),node('p','الأعداد مجمّعة حسب اليوم ونوع الإشعار، والوقت هو آخر تحديث للمجموعة.'));
+      const failures=push.docs.map(doc=>doc.data()).map(item=>[format(item.at),item.channel==='personal'?'خاص':'عام',item.failed,item.expired,item.receipts]);
+      content.append(failures.length?table(['الوقت','النوع','فشل الإرسال','اشتراك منتهي','تعذّر تسجيل القبول'],failures):node('p','لا توجد أعطال مسجلة.'));
+      content.append(node('h3','أخطاء حفظ الرابط وحصص الانتظار من حساب المدير'));
+      const saves=logs.docs.map(doc=>doc.data()).filter(item=>item.section==='أعطال الحفظ').map(item=>[format(item.at),item.action,item.target]);
+      content.append(saves.length?table(['الوقت','العملية','رمز الخطأ'],saves):node('p','لا توجد أعطال ضمن آخر 150 عملية مسجلة.'));
+      content.append(button('تحديث الحالة',health));
+    }catch(error){if(ui.current())ui.status.textContent='تعذّر تحميل حالة الخدمات.';}
+  }
+  root.ManagerOperations = {remindLesson, followup:() => showFollowup(false), daily:() => showFollowup(true), readiness:showReadiness,personnel,accountAudit,scheduleAudit,scheduleEdition,lessonExceptions,health};
   root.firebase?.auth().onAuthStateChanged(() => {
     request++;
     if (dialog?.open) dialog.close();

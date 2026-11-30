@@ -1354,6 +1354,22 @@ window.__FUACC.todayRecording = () => {
   const total = counts(onlineLessons(state.week).filter(lesson => lesson.day === day));
   return {recorded:total.total-total.pending,pending:total.pending};
 };
+window.__FUACC.dailyDutyGaps = async date=>{
+ const user=firebase.auth().currentUser;
+ if(state.role!==-1||!user)throw Error('متاح للمدير فقط.');
+ const day=new Date(date+'T12:00:00Z').getUTCDay();
+ if(day>4)return [];
+ const week=addDays(date,-day), db=firebase.firestore();
+ const read=path=>db.doc(path).get({source:'server'});
+ const [coverage,board]=await Promise.all([read('config/subs-onsite-coverage-'+week),read('config/subs-duty-written')]);
+ if(state.role!==-1||firebase.auth().currentUser?.uid!==user.uid)throw Error('تغيّر الحساب.');
+ if(!board.exists)return null;
+ const duties=DutyFields.dayCells(WrittenDuties.decode(board.data()),date,day);
+ if(!duties.length)return null;
+ const absent=new Set(coverage.data()?.days?.[day]?.absent||[]);
+ return duties.filter(duty=>!duty.canonical||absent.has(duty.canonical)).map(duty=>
+   [duty.title,duty.place,duty.canonical||'غير مسند'].join(' · '));
+};
 window.__FUACC.dailyRecording = async date => {
  const user=firebase.auth().currentUser;
  if(state.role!==-1||!user||!state.db)throw Error('متاح للمدير فقط.');
@@ -2126,7 +2142,7 @@ $('dLinkSave').onclick=async()=>{
       if(url)state.links[id]=url;else delete state.links[id];
       toast(outcome.notified?'تم حفظ التغييرات وإرسال الإشعار':outcome.changed?'تم حفظ التغييرات':'لا توجد تغييرات');render();
     }
-  }catch(error){toast(error.code?'تعذّر حفظ الرابط':error.message||'تعذّر حفظ الرابط');}
+  }catch(error){logManagerSaveFailure('حفظ الرابط',error);toast(error.code?'تعذّر حفظ الرابط':error.message||'تعذّر حفظ الرابط');}
   finally{if(state.open===id&&state.role===-1&&state.canWrite)save.disabled=false;}
 };
 // Save verified attendance independently of lesson status and teacher evaluations.
@@ -2506,7 +2522,7 @@ async function saveSub(id,t){
     $('sbMsg').textContent=messages.length?'تم حفظ الإسناد وإضافة التنبيه.':'تم حفظ الإسناد. لم يُطابق حساب نشط للتنبيه.';
     paintSubs();
     if(wk===state.week)render();
-  }catch(error){$('sbMsg').textContent='تعذّر الحفظ: '+(error.message||'أعد المحاولة.');}
+  }catch(error){logManagerSaveFailure('حفظ حصة الانتظار',error);$('sbMsg').textContent='تعذّر الحفظ: '+(error.message||'أعد المحاولة.');}
 }
 async function openSubs(){if(state.role!==-1||!onlineWeek(state.week,state.day))return;paintSubsDays();await loadSubsWeek(subsCtx().wk);paintSubsAbs();paintSubs();$('sbMsg').textContent='';$('sbScrim').hidden=false;$('sbDrawer').hidden=false;$('sbClose').focus({preventScroll:true})}
 function closeSubs(){$('sbScrim').hidden=true;$('sbDrawer').hidden=true}
@@ -2573,6 +2589,16 @@ render();
     stops.push(db.doc('config/secure').onSnapshot(snapshot=>{state.secureDoc=snapshot.data()||{};},()=>{}));
   });
 })();
+function logManagerSaveFailure(action,error){
+  const user=firebase.auth().currentUser;
+  if(state.role!==-1||!user||!error?.code)return;
+  const code=String(error.code).replace(/[^a-z0-9/-]/gi,'').slice(0,60);
+  if(!code)return;
+  firebase.firestore().collection('activityLog').add({
+    at:firebase.firestore.FieldValue.serverTimestamp(),uid:user.uid,
+    section:'أعطال الحفظ',action,target:code,path:''
+  }).catch(()=>{});
+}
 function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 })();
 </script>
@@ -2596,7 +2622,7 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-navigation.js?v=section-search-20261130"></script>
 <script src="school-shell.js?v=20261127-1"></script>
 <script src="pending-assignments.js?v=lazy-documents-v1"></script>
-<script src="home-dashboard.js?v=lesson-exceptions-20261130"></script>
+<script src="home-dashboard.js?v=health-summary-v1"></script>
 <script src="school-tick.js?v=20261127-1"></script>
 <script src="school-profiles.js?v=20261127-tick"></script>
 <script src="school-supervision.js?v=20261127-tick"></script>
@@ -2605,5 +2631,5 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 </body>
 <script src="student-attendance.js?v=lesson-exceptions-20261130"></script>
 <script src="school-reports.bundle.js?v=f827449cce9a"></script>
-<script src="school-notifications.bundle.js?v=ec6b6d60de34"></script>
+<script src="school-notifications.bundle.js?v=cf685e86f466"></script>
 </html>
