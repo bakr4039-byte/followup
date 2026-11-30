@@ -26,6 +26,10 @@ function ensure(){
   host=document.createElement('section');host.id='schoolSection-home';host.className='school-workspace-section hd-home';host.hidden=true;
   host.setAttribute('aria-label','الصفحة الرئيسية');
   host.addEventListener('click',e=>{
+    const operation=e.target.closest('[data-operation]');
+    if(operation){const id=operation.dataset.operation;if(['followup','daily','readiness'].includes(id))root.ManagerOperations?.[id]?.();return}
+    const reminder=e.target.closest('[data-remind]');
+    if(reminder){root.ManagerOperations?.remindLesson(reminder.dataset.remind);return}
     const overdue=e.target.closest('[data-overdue]');
     if(overdue){root.__FUACC?.openOverdueLesson?.(overdue.dataset.overdue);return}
     const go=e.target.closest('[data-go]');if(go){if(go.dataset.go==='dueAll')root.__FUACC?.openOverdueReport?.();else if(go.dataset.go==='teacherLinkAudit')root.SchoolTimetable?.openLinkAudit?.();else $(go.dataset.go)?.click();return}
@@ -52,6 +56,11 @@ function todo(){
   if(!items.length)items.push({text:'لا توجد مهام متأخرة الآن',kind:'ok'});
   return items;
 }
+const OPERATIONS = [
+  ['followup','متابعة الطلبات المعلقة'],
+  ['daily','ملخص نهاية الدوام'],
+  ['readiness','جاهزية إشعارات الأجهزة']
+];
 function homeButton(show){
   const links=document.querySelector('.school-sidebar-links');if(!links)return;
   let b=$('schoolHomeLink');
@@ -66,8 +75,9 @@ function paint(){
   if(h.hidden===show)h.hidden=!show;if(!show)return;
   const links=LINKS.filter(([id])=>{const b=$(id);return id==='teacherLinkAudit'?Boolean(root.SchoolTimetable?.openLinkAudit):b&&!b.hidden&&!b.closest('[hidden]')});
   const html='<div class="hd-hero"><p>'+esc(hijri())+'</p><h2>'+(new Date().getHours()<12?'صباح الخير':'مساء الخير')+'، مدير المدرسة</h2><p>ملخص المتابعة وما ينتظر إجراءك اليوم</p></div>'+
-    '<section class="hd-block"><h3>مطلوب الآن</h3><ul class="hd-todo">'+todo().map(t=>'<li class="'+(t.kind||'')+'"><span>'+esc(t.text)+'</span>'+(t.overdue?'<button type="button" data-overdue="'+esc(t.overdue)+'">'+esc(t.act)+'</button>':t.go?'<button type="button" data-go="'+t.go+'">'+esc(t.act)+'</button>':t.scroll?'<button type="button" data-scroll="'+t.scroll+'">'+esc(t.act)+'</button>':'')+'</li>').join('')+'</ul></section>'+
+    '<section class="hd-block"><h3>مطلوب الآن</h3><ul class="hd-todo">'+todo().map(t=>'<li class="'+(t.kind||'')+'"><span>'+esc(t.text)+'</span>'+(t.overdue?'<button type="button" data-overdue="'+esc(t.overdue)+'">'+esc(t.act)+'</button><button type="button" data-remind="'+esc(t.overdue)+'">ذكّر المسؤول</button>':t.go?'<button type="button" data-go="'+t.go+'">'+esc(t.act)+'</button>':t.scroll?'<button type="button" data-scroll="'+t.scroll+'">'+esc(t.act)+'</button>':'')+'</li>').join('')+'</ul></section>'+
     '<div class="hd-kpis">'+kpis().map(k=>'<div class="hd-kpi"><span>'+esc(k.label)+'</span><strong>'+esc(k.value)+'</strong><small>'+esc(k.hint)+'</small></div>').join('')+'</div>'+
+    '<section class="hd-block"><h3>تقارير المتابعة</h3><div class="hd-links">'+OPERATIONS.map(([id,title])=>'<button type="button" class="hd-link" data-operation="'+id+'"><b>'+esc(title)+'</b></button>').join('')+'</div></section>'+
     '<section class="hd-block"><h3>اختصارات</h3><div class="hd-links">'+links.map(([id,t,n])=>'<button type="button" class="hd-link" data-go="'+id+'"><b>'+esc(t)+'</b><small>'+esc(n)+'</small></button>').join('')+'</div></section>';
   if(html===last)return;last=html;h.innerHTML=html;
 }
@@ -75,4 +85,242 @@ function schedule(){if(!queued){queued=true;queueMicrotask(paint)}}
 new MutationObserver(muts=>{if(host&&muts.every(m=>host.contains(m.target)))return;schedule()}).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
 root.addEventListener("current-lesson-summary",schedule);
 setInterval(schedule,60000);schedule();
+})(window);
+
+/* Manager-only operations based on the existing timetable, requests, and inbox. */
+(function (root) {
+  'use strict';
+  if (!root.document || root.TeacherPortal || root.EmployeePortal || !root.__FUACC) return;
+  if (new URLSearchParams(root.location.search).get('embedded') === '1') return;
+
+  const F = root.__FUACC;
+  const dateFormat = new Intl.DateTimeFormat('ar-SA', {
+    calendar:'gregory', timeZone:'Asia/Riyadh', dateStyle:'medium', timeStyle:'short'
+  });
+  const dayFormat = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Riyadh', year:'numeric', month:'2-digit', day:'2-digit'});
+  const signers = root.AssignmentSigning;
+  const timestamp = value => value?.toDate?.() || (value && new Date(value));
+  const validDate = value => value instanceof Date && Number.isFinite(value.getTime());
+  const format = value => { const d = timestamp(value); return validDate(d) ? dateFormat.format(d) : 'غير متاح'; };
+  const dayOf = value => { const d = timestamp(value); return validDate(d) ? dayFormat.format(d) : ''; };
+  const manager = () => F.state.role === -1 && firebase.auth().currentUser;
+  const db = () => firebase.firestore();
+  const get = path => db().collection(path).get({source:'server'});
+  const button = (title, handler) => {
+    const el = document.createElement('button');
+    el.type = 'button'; el.className = 'btn'; el.textContent = title; el.onclick = handler;
+    return el;
+  };
+  const node = (tag, text) => {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    return el;
+  };
+  let dialog, content, request = 0;
+  function open(title) {
+    if (!manager()) return null;
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.dir = 'rtl';
+      dialog.style.cssText = 'width:min(52rem,calc(100% - 24px));max-height:85vh;overflow:auto;border:1px solid #bedad0;border-radius:16px;padding:18px;color:#123e36';
+      content = document.createElement('section');
+      dialog.append(content,button('إغلاق',() => dialog.close()));
+      dialog.addEventListener('close',() => { if (!dialog.open) content.replaceChildren(); });
+      document.body.append(dialog);
+    }
+    const turn = ++request;
+    const owner = manager().uid;
+    const heading = node('h2',title);
+    heading.id = 'managerOperationsTitle';
+    dialog.setAttribute('aria-labelledby',heading.id);
+    const status = node('p','جارٍ تحميل البيانات…');
+    status.setAttribute('role','status');
+    content.replaceChildren(heading,status);
+    if (!dialog.open) dialog.showModal();
+    return {status, current:() => dialog.open && request === turn && manager()?.uid === owner};
+  }
+  const profileName = data => data.name || data.displayName || data.scheduleName || data.username;
+  function table(columns, rows) {
+    const wrap = document.createElement('div');
+    wrap.style.overflowX = 'auto';
+    const grid = document.createElement('table');
+    const head = grid.createTHead().insertRow();
+    for (const label of columns) head.append(node('th',label));
+    const body = grid.createTBody();
+    for (const values of rows) {
+      const row = body.insertRow();
+      for (const value of values) row.insertCell().textContent = value;
+    }
+    wrap.append(grid);
+    return wrap;
+  }
+
+  async function followupRows() {
+    const [accountability, assignments] = await Promise.all([get('accountability'),get('assignments')]);
+    const pending = [], closed = [];
+    for (const doc of accountability.docs) {
+      const item = doc.data();
+      if (item.status === 'deleted') continue;
+      const title = 'مساءلة · ' + (item.teacher || 'منسوب');
+      if (item.archivedAt) { closed.push({title,date:item.archivedAt}); continue; }
+      const status = root.ACC.statusFor(item);
+      if (status === 'sent') {
+        pending.push({title, owner:item.teacher || 'المعلم', step:'رد المعلم', since:item.releasedAt || item.createdAt || item.date});
+      } else if (status === 'managerReply' || status === 'replied' || status === 'decided') {
+        const step = status === 'managerReply' ? 'إفادة وتوقيع المدير' : status === 'decided' ? 'إغلاق المساءلة' : 'اعتماد القرار';
+        pending.push({title,owner:'مدير المدرسة',step,since:item.decidedAt || item.managerSignedAt || item.replyAt || item.createdAt});
+      }
+    }
+    const versions = assignments.docs.map(doc => ({...doc.data(),id:doc.id}));
+    for (const item of versions) {
+      if (item.status === 'archived') { closed.push({title:item.title,date:item.archivedAt}); continue; }
+      if (item.status !== 'open' || !signers.isLatestVersion(item,versions)) continue;
+      const waiting = signers.pendingSigners(item);
+      for (const uid of waiting) {
+        const role = signers.roleFor(item,uid);
+        const owner = item.targets?.[uid]?.name || ({manager:'مدير المدرسة', deputy:'الوكيل', coordinator:'المنسق'}[role]) || item.ownerName || 'المكلّف';
+        pending.push({title:item.title,owner,step:role==='manager'?'توقيع المدير':'توقيع التكليف',since:item.publishedAt || item.createdAt});
+      }
+    }
+    pending.sort((a,b) => (timestamp(a.since)?.getTime() || Infinity) - (timestamp(b.since)?.getTime() || Infinity));
+    return {pending,closed};
+  }
+  async function showFollowup(daily) {
+    const ui = open(daily ? 'ملخص نهاية الدوام' : 'متابعة الطلبات المعلقة');
+    if (!ui) return;
+    try {
+      const {pending,closed} = await followupRows();
+      if (!ui.current()) return;
+      const report = document.createElement('section');
+      const today = dayOf(new Date());
+      if (daily) {
+        report.append(node('h2','ملخص نهاية الدوام · ' + today));
+        const tally = F.todayRecording();
+        report.append(node('p',tally ? 'حصص عن بُعد: ' + tally.recorded + ' مرصودة · ' + tally.pending + ' لم تُرصد' :
+          'رصد حصص اليوم غير متاح في العرض الحالي. اختر الأسبوع الحالي وتأكد من اكتمال تحميل السجل.'));
+        const finished = closed.filter(item => dayOf(item.date) === today);
+        report.append(node('h3','الطلبات المغلقة اليوم (' + finished.length + ')'));
+        for (const item of finished) report.append(node('p',item.title + ' · ' + format(item.date)));
+      }
+      const rows = pending.map(item => {
+        const since = timestamp(item.since);
+        const overdue = validDate(since) && Date.now() - since.getTime() >= 86400000;
+        return [item.title,item.owner,item.step,format(item.since),overdue?'مفتوح منذ ٢٤ ساعة أو أكثر':'قيد المتابعة'];
+      });
+      if (daily) report.append(node('h3','متابعة الدوام القادم'));
+      if (rows.length) report.append(table(['الطلب','المسؤول','الخطوة المتبقية','منذ','الحالة'],rows));
+      else report.append(node('p','لا توجد طلبات معلقة.'));
+      ui.status.textContent = 'الخطوات المعلقة: ' + rows.length;
+      content.append(report);
+      if (daily) content.append(button('طباعة الملخص',() => {
+        const print = report.cloneNode(true);
+        print.id = 'managerOperationsPrint';
+        document.getElementById(print.id)?.remove();
+        const css = node('style','#managerOperationsPrint{display:none}@media print{body>*{display:none!important}body>#managerOperationsPrint{display:block!important}#managerOperationsPrint div{overflow:visible!important}#managerOperationsPrint tr{break-inside:avoid}}');
+        document.head.append(css);
+        document.body.append(print);
+        root.addEventListener('afterprint',() => { print.remove(); css.remove(); },{once:true});
+        root.print();
+      }));
+    } catch (error) { if (ui.current()) ui.status.textContent = 'تعذّر تحميل الطلبات. حاول مجددًا.'; }
+  }
+
+  async function showReadiness() {
+    const ui = open('جاهزية إشعارات الأجهزة');
+    if (!ui) return;
+    try {
+      const [teachers, employees, staff, recorders, ready] = await Promise.all([
+        get('teacherProfiles'),get('employeeProfiles'),get('staffAccess'),get('accountabilityRecorders'),get('staffPushReadiness')
+      ]);
+      if (!ui.current()) return;
+      const evidence = new Map(ready.docs.map(doc => [doc.id,doc.data().verifiedAt]));
+      const accounts = new Map();
+      const disabled = new Set();
+      for (const [list,role] of [[teachers,'معلم'],[employees,'إداري'],[staff,'مسؤول متابعة'],[recorders,'مسؤول رصد']]) {
+        for (const doc of list.docs) {
+          const data = doc.data();
+          if (data.loginDisabled) disabled.add(doc.id);
+          if (data.active !== true || accounts.has(doc.id)) continue;
+          accounts.set(doc.id,{name:profileName(data) || (data.role === -1?'مدير المدرسة':role + ' · ' + (F.responsibleRoleName(data.role) || 'اسم غير مسجّل')),role});
+        }
+      }
+      const rows = [...accounts].filter(([uid]) => !disabled.has(uid)).sort((a,b) => a[1].name.localeCompare(b[1].name,'ar'))
+        .map(([uid,person]) => {
+          const verified = evidence.get(uid);
+          const date = timestamp(verified);
+          return [person.name,person.role,validDate(date) ?
+            (Date.now()-date.getTime() < 7*86400000?'تفعيل مؤكّد مؤخرًا':'يحتاج إعادة تحقق') :
+            'لا يوجد تفعيل متحقق',format(verified)];
+        });
+      ui.status.textContent = 'الحالة حسب آخر تحقق من جهاز المنسوب. يظهر التفعيل عند فتح المنصة على الجهاز المسجّل.';
+      content.append(table(['المنسوب','الحساب','الجاهزية','آخر تحقق'],rows));
+    } catch (error) { if (ui.current()) ui.status.textContent = 'تعذّر تحميل جاهزية الأجهزة.'; }
+  }
+
+  async function remindLesson(id) {
+    const lesson = F.overdueLessons().find(item => item.id === id);
+    if (!lesson) return;
+    const ui = open('تذكير المسؤول بالرصد');
+    if (!ui) return;
+    const owner = manager().uid;
+    try {
+      const [legacy,tasks,employees] = await Promise.all([get('staffAccess'),get('personalTasks'),get('employeeProfiles')]);
+      if (!ui.current()) return;
+      const profiles = new Map(employees.docs.map(doc => [doc.id,doc.data()]));
+      const candidates = new Map();
+      for (const doc of tasks.docs) {
+        const task = doc.data();
+        const profile = profiles.get(doc.id);
+        if (task.active === true && task.responsibilities?.includes(lesson.role) && profile?.active === true && !profile.loginDisabled) {
+          candidates.set(doc.id,profileName(profile) || F.responsibleRoleName(lesson.role));
+        }
+      }
+      for (const doc of legacy.docs) {
+        const account = doc.data();
+        if (!candidates.has(doc.id) && account.active === true && account.role === lesson.role && !profiles.get(doc.id)?.loginDisabled) {
+          candidates.set(doc.id,profileName(account) || F.responsibleRoleName(lesson.role));
+        }
+      }
+      if (!candidates.size) { ui.status.textContent = 'لا يوجد حساب مسؤول مفعّل لهذه الحصة.'; return; }
+      const entries = [...candidates];
+      const status = await Promise.all(entries.map(async ([uid,name]) => {
+        const ref = db().doc('staffInbox/' + uid + '/messages/record-' + lesson.week + '-' + lesson.id);
+        return {uid,name,ref,previous:(await ref.get({source:'server'})).data()?.sentAt};
+      }));
+      if (!ui.current()) return;
+      ui.status.textContent = lesson.label;
+      const select = document.createElement('select');
+      select.setAttribute('aria-label','المسؤول عن الرصد');
+      if (status.length > 1) select.add(new Option('اختر المسؤول',''));
+      for (const row of status) select.add(new Option(row.name + (row.previous?' · أُرسل '+format(row.previous):''),row.uid));
+      content.append(select);
+      const dispatch = button('إرسال تذكير خاص',async () => {
+        if (!ui.current() || manager()?.uid !== owner) return;
+        const target = status.find(row => row.uid === select.value);
+        if (!target) { ui.status.textContent = 'اختر المسؤول أولًا.'; return; }
+        if (!F.overdueLessons().some(item => item.id === id && item.week === lesson.week)) {
+          ui.status.textContent = 'الحصة لم تعد ضمن الحصص غير المرصودة.'; return;
+        }
+        dispatch.disabled = true;
+        try {
+          const savedAt = await db().runTransaction(async tx => {
+            const previous = await tx.get(target.ref);
+            if (previous.exists) return previous.data().sentAt;
+            tx.set(target.ref,{title:'تذكير برصد الحصة',body:'يرجى إكمال رصد الحصة التالية:\n'+lesson.label,
+              sender:owner,sentAt:firebase.firestore.FieldValue.serverTimestamp()});
+            return null;
+          });
+          ui.status.textContent = savedAt ? 'سبق إرسال التذكير إلى ' + target.name + ' · ' + format(savedAt) :
+            'أُرسل التذكير إلى ' + target.name + '.';
+        } catch (error) { ui.status.textContent = 'تعذّر الإرسال. حاول مجددًا.'; dispatch.disabled = false; }
+      });
+      content.append(dispatch);
+    } catch (error) { if (ui.current()) ui.status.textContent = 'تعذّر تحميل حساب المسؤول عن هذه الحصة.'; }
+  }
+
+  root.ManagerOperations = {remindLesson, followup:() => showFollowup(false), daily:() => showFollowup(true), readiness:showReadiness};
+  root.firebase?.auth().onAuthStateChanged(() => {
+    request++;
+    if (dialog?.open) dialog.close();
+  });
 })(window);
