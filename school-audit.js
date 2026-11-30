@@ -133,18 +133,48 @@ let weeklyStart='',weeklyRows=null,weeklyBusy=false;
 async function weeklySummary(start){
   const end=addDays(start,4),db=fs(),since=new Date(start+'T00:00:00+03:00'),until=new Date(addDays(start,7)+'T00:00:00+03:00');
   const safe=async f=>{try{return await f();}catch(err){return null;}};
-  const [logs,att,acts,radio,ann]=await Promise.all([
+  const [logs,att,acts,radio,ann,modes,coverage,onsite,accountability,duties]=await Promise.all([
     safe(()=>db.collection('recordWeeks/'+start+'/logs').get()),
     safe(()=>db.collection('studentAttendance').where('date','>=',start).where('date','<=',end).get()),
     safe(()=>db.collection('absenceActions').where('createdAt','>=',since).where('createdAt','<',until).get()),
     safe(()=>db.collection('radioPrograms').where('date','>=',start).where('date','<=',end).get()),
-    safe(()=>db.collection('announcements').get())]);
+    safe(()=>db.collection('announcements').get()),
+    safe(()=>db.doc('weekModes/'+start).get()),
+    safe(()=>db.doc('config/subs-onsite-coverage-'+start).get()),
+    safe(()=>db.doc('config/subs-onsite-data').get()),
+    safe(()=>db.collection('accountability').where('status','==','sent').get()),
+    safe(()=>db.doc('config/subs-duty-written').get())]);
   const rows=[],na='تعذّر التحميل';
   const S=(root.__FUACC&&root.__FUACC.S)||[];
   if(logs){const live=logs.docs.map(d=>d.data()).filter(x=>!x.cleared);const p=live.reduce((n,x)=>n+(+x.present||0),0),a=live.reduce((n,x)=>n+(+x.absent||0),0);
-    rows.push(['متابعة الحصص عن بُعد',live.length+(S.length?' من '+S.length+' حصة':'')+' مرصودة',live.length?'':'لا رصد في هذا الأسبوع (قد يكون حضوريًا أو إجازة)']);
+    const recorded=new Set(logs.docs.filter(d=>!d.data().cleared&&['done','late','absent','tech'].includes(d.data().status)).map(d=>d.id));
+    const modeMap={[start]:modes?.data()};
+    const remote=S.filter(lesson=>root.WeekModes.dayMode(modeMap,start,lesson.day)==='remote');
+    const elapsed=remote.filter(lesson=>addDays(start,lesson.day)<riyadhToday());
+    rows.push(['حصص عن بُعد لم تُرصد',modes?elapsed.filter(lesson=>!recorded.has(lesson.id)).length+' حصة':na,'الأيام المنتهية من الأسبوع']);
+    rows.push(['متابعة الحصص عن بُعد',modes?remote.filter(lesson=>recorded.has(lesson.id)).length+' من '+remote.length+' حصة':na,'']);
     rows.push(['حضور الطلاب في الحصص عن بُعد',(p+a)?Math.round(p*100/(p+a))+'%':'—',(p+a)?p+' حضور، '+a+' غياب':'']);
   }else rows.push(['متابعة الحصص عن بُعد',na,'']);
+  const data=onsite?.data(), days=coverage?.data()?.days||{};
+  if(coverage&&Array.isArray(data?.lessons)){
+    const uncovered=data.lessons.filter(row=>{
+      const day=days[String(row.day)],teacher=row.scheduleName||row.teacher;
+      return day?.absent?.includes(teacher)&&!day.assignments?.[row.classId+'-d'+row.day+'-p'+row.period];
+    });
+    rows.push(['حصص حضورية تحتاج تغطية',uncovered.length+' حصة','حسب سجل الغياب والإسناد']);
+  }else rows.push(['حصص حضورية تحتاج تغطية',na,'']);
+  const currentWeek=Array.from({length:5},(_,day)=>addDays(start,day)).includes(riyadhToday());
+  if(currentWeek&&duties?.exists){
+    const planned=Array.from({length:5},(_,day)=>root.WeekModes.dayMode({[start]:modes?.data()},start,day)==='onsite'?
+      root.WrittenDuties?.readiness(day,duties.data()):null);
+    const gaps=planned.reduce((n,item)=>n+(item?.unassigned.length||0),0);
+    rows.push(['مناوبات تحتاج مراجعة',gaps+' تكليف يومي','جدول المناوبات النشط للأسبوع الحالي']);
+  }
+  const overdue=accountability?.docs.filter(doc=>{
+    const item=doc.data();
+    return !item.archivedAt&&item.replyDue&&item.replyDue<riyadhToday();
+  });
+  rows.push(['مساءلات تجاوزت موعد الرد',overdue?overdue.length+' طلب':na,'الحالة عند فتح التقرير']);
   rows.push(['سجلات حضور الطلاب المرصودة',att?att.size+' حصة':na,att?new Set(att.docs.map(d=>d.data().classId)).size+' فصل':'']);
   rows.push(['إجراءات الغياب المسجلة',acts?acts.size+' إجراء':na,'']);
   if(radio){const r=radio.docs.map(d=>d.data());rows.push(['الإذاعة المدرسية',r.filter(x=>x.status==='done').length+' نُفّذ من '+r.filter(x=>x.status!=='cancelled').length,r.filter(x=>x.status==='planned'&&x.date<riyadhToday()).length?r.filter(x=>x.status==='planned'&&x.date<riyadhToday()).length+' يوم لم يُسجّل تنفيذه':'']);}else rows.push(['الإذاعة المدرسية',na,'']);

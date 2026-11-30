@@ -492,6 +492,7 @@ setInterval(schedule,60000);schedule();
       document.body.append(dialog);
     }
     const absent=new Set(plan.absent);
+    const duties=F.todayReadiness()?.duties?.assignments||[];
     const assignments={...plan.assignments};
     const names=[...new Set(plan.rows.map(row=>row.teacher).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
     const status=el('p');status.setAttribute('role','status');
@@ -503,6 +504,9 @@ setInterval(schedule,60000);schedule();
       select.replaceChildren(new Option('اختر اسم المعلم',''));
       for(const name of names.filter(name=>!absent.has(name)))select.add(new Option(name,name));
       rows.replaceChildren();
+      status.textContent='';
+      save.textContent='معاينة الغياب والإسناد';
+      reviewed='';
       for(const name of absent){
         const group=el('section');
         group.style.marginBlock='12px';
@@ -511,6 +515,7 @@ setInterval(schedule,60000);schedule();
           for(const row of plan.rows.filter(row=>row.teacher===name))delete assignments[row.id];
           refresh();
         }));
+        for(const duty of duties.filter(item=>item.name===name))group.append(el('p','مناوبة تحتاج مراجعة التغطية · '+duty.label));
         for(const row of plan.rows.filter(row=>row.teacher===name)){
           const label=el('label',row.subject+' · '+row.classLabel+' · الحصة '+row.period+' ');
           label.style.display='block';
@@ -532,7 +537,18 @@ setInterval(schedule,60000);schedule();
     }
     field.append(select);
     const add=button('إضافة',()=>{if(!select.value)return;absent.add(select.value);for(const id of Object.keys(assignments))if(assignments[id]===select.value)delete assignments[id];refresh()});
-    const save=button('حفظ الغياب والإسناد',async()=>{
+    let reviewed='';
+    const save=button('معاينة الغياب والإسناد',async()=>{
+      const revision=JSON.stringify([[...absent],assignments]);
+      if(reviewed!==revision){
+        reviewed=revision;
+        const changes=plan.rows.filter(row=>plan.assignments[row.id]!==assignments[row.id]);
+        status.textContent='الغياب: '+([...absent].join('، ')||'لا يوجد')+' | '+(changes.map(row=>
+          row.subject+' · '+row.classLabel+' · '+(root.SchoolTimetable?.periodTime('onsite',row.period,row.classId)||'الحصة '+row.period)+' · '+(plan.assignments[row.id]||'بلا بديل')+' ← '+(assignments[row.id]||'بلا بديل')
+        ).join(' | ')||'لا توجد تغييرات في إسناد الحصص.');
+        save.textContent='اعتماد الغياب والإسناد';
+        return;
+      }
       save.disabled=true;
       try{
         await F.saveOnsiteCoverage(plan,[...absent],assignments);

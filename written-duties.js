@@ -26,7 +26,7 @@ api.readiness = (day,data) => {
   const week = D.activeWeek(board);
   if (week == null) return null;
   const cells = [...D.cells(board,{week,shift:'all'}),...D.cells(board,{type:'recess',week,grade:'all',day})];
-  return {total:cells.length,unassigned:cells.filter(cell=>!cell.canonical||cell.person.needsReview)
+  return {total:cells.length,assignments:cells.filter(c=>c.canonical&&!c.person.needsReview).map(c=>({name:c.canonical,label:[c.title,c.place,c.time].filter(Boolean).join(' · ')})),unassigned:cells.filter(cell=>!cell.canonical||cell.person.needsReview)
     .map(cell=>[cell.title,cell.place,cell.person.name].filter(Boolean).join(' · '))};
 };
 function connect(who){actor=who;if(uid===who.uid){paintPersonal();return}generation++;const epoch=generation;stop?.();uid=who.uid;source=null;ready=false;failure=null;selection.week=null;personalWeek=null;contactsReady=false;contactsError=false;stop=db().doc('config/subs-duty-written').onSnapshot(s=>{if(epoch!==generation)return;source=s.exists?decode(s.data()):null;ready=true;failure=null;if(source){selection.week??=D.defaultWeek(source);personalWeek??=D.defaultWeek(source)}paint();paintPersonal()},e=>{if(epoch!==generation)return;source=null;failure=e;ready=false;paint();paintPersonal()});if(who.admin)loadContacts();paintPersonal()}api.connect=connect;

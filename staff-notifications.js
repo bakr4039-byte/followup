@@ -40,6 +40,49 @@
     });
   }
 
+  const assignmentKind = ref => /^assignment-(duty|coverage)-/.exec(ref?.id||'')?.[1];
+
+  async function addAssignmentActions(target,ref) {
+    const kind=assignmentKind(ref), uid=auth.currentUser?.uid;
+    if(!kind||!uid)return;
+    const receipt=ref.collection('receipts').doc('accepted');
+    const button=action('استلمت التكليف',async()=>{
+      if(auth.currentUser?.uid!==uid)return;
+      button.disabled=true;
+      try {
+        await db.runTransaction(async tx=>{
+          const previous=await tx.get(receipt);
+          if(auth.currentUser?.uid!==uid)throw Error('Account changed');
+          if(!previous.exists)tx.set(receipt,{acceptedAt:firebase.firestore.FieldValue.serverTimestamp()});
+        });
+        button.textContent='تم تأكيد الاستلام';
+      } catch(error) {
+        button.textContent='تعذّر التأكيد. حاول مجددًا';
+        button.disabled=false;
+      }
+    });
+    button.disabled=true;
+    const link=document.createElement('a');
+    link.href=kind==='duty'?'#myDutyPanel':'#lessons';
+    link.textContent=kind==='duty'?'فتح المناوبات':'فتح الجدول';
+    link.onclick=event=>{
+      const key=kind==='duty'?'duty':'schedule';
+      const destination=document.querySelector('[data-workspace-key="'+key+'"]:not([hidden])')||
+        document.getElementById(kind==='duty'?'myDutyPanel':'lessons');
+      if(!destination)return;
+      event.preventDefault();
+      dialog.close();
+      if(destination.matches('button'))destination.click();
+      else destination.scrollIntoView({block:'start'});
+    };
+    target.append(button,document.createTextNode(' '),link);
+    try{
+      const saved=await receipt.get({source:'server'});
+      if(saved.exists)button.textContent='تم تأكيد الاستلام';
+      else button.disabled=false;
+    }catch(error){button.disabled=false;}
+  }
+
   function openMessage(message, ref, personal = true) {
     if (ref && auth.currentUser) markOpened({...message,ref,personal}, auth.currentUser.uid).catch(() => {});
     show(message.title);
@@ -47,6 +90,7 @@
     body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere';
     body.textContent = message.body;
     content.append(body);
+    if(personal)addAssignmentActions(content,ref);
     const recording = /^record-(\d{4}-\d{2}-\d{2})-([a-z0-9-]+)$/.exec(ref?.id || '');
     if (recording) {
       const url = new URL('index.html',root.location.href);
@@ -211,6 +255,7 @@
         });
         open.hidden = message.read === true;
         entry.append(readStatus,body,open);
+        if(message.personal)addAssignmentActions(entry,message.ref);
       }
       const tableDate = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'});
       function filtered() {
@@ -258,10 +303,11 @@
     status.setAttribute('role','status');
     content.append(status);
     try {
-      let rows;
+      let rows, acceptance;
       if (message.personal) {
         const receipt = await receiptFor(message.ref,'',true).get({source:'server'});
         rows = [[message.recipient,receipt.data()?.openedAt]];
+        if (assignmentKind(message.ref)) acceptance=await message.ref.collection('receipts').doc('accepted').get({source:'server'});
       } else {
         const accounts = document.createElement('select');
         const [receipts] = await Promise.all([
@@ -288,6 +334,30 @@
         for (const value of [name,date?'تم الاطلاع':'لم يُسجّل اطلاع',date?dateFormat.format(date.toDate()):'—']) row.insertCell().textContent=value;
       }
       report.append(table);
+      if(acceptance) {
+        const at=acceptance.data()?.acceptedAt;
+        const line=document.createElement('p');
+        line.textContent=at?'تم تأكيد الاستلام · '+dateFormat.format(at.toDate()):'لم يُسجّل تأكيد الاستلام';
+        report.append(line);
+        if(!at) content.append(action('إرسال تذكير للمكلّف',async event=>{
+          const button=event.currentTarget;
+          if(button.disabled||auth.currentUser?.uid!==owner||send.hidden)return;
+          const inbox=message.ref.parent;
+          const ref=inbox.doc('reminder-'+message.ref.id);
+          button.disabled=true;
+          try {
+            const result=await db.runTransaction(async tx=>{
+              const [accepted,reminder]=await Promise.all([tx.get(acceptance.ref),tx.get(ref)]);
+              if(accepted.exists)return 'تم تأكيد الاستلام بالفعل.';
+              if(reminder.exists)return 'أُرسل تذكير سابقًا.';
+              tx.set(ref,{title:'تذكير بتأكيد استلام التكليف',body:('افتح إشعار التكليف لتأكيد الاستلام. '+message.body).slice(0,1000),
+                sender:owner,sentAt:firebase.firestore.FieldValue.serverTimestamp()});
+              return 'تم إرسال التذكير للمكلّف.';
+            });
+            status.textContent=result;
+          }catch(error){status.textContent='تعذّر إرسال التذكير.';button.disabled=false;}
+        }));
+      }
       content.append(report,action('طباعة تقرير الاطلاع',()=>printHistory(report)),action('العودة للتقرير',()=>history(true)));
     } catch(error) {
       if (status.isConnected) status.textContent='تعذّر تحميل حالة الاطلاع.';
@@ -654,7 +724,10 @@
       return notices.flatMap(notice=>{
         const matches=[...profiles].filter(([,profile])=>!profile.disabled&&profile.names.has(notice.name.trim()));
         if (matches.length!==1) return [];
-        return [{ref:store.collection('staffInbox/'+matches[0][0]+'/messages').doc(),
+        const inbox=store.collection('staffInbox/'+matches[0][0]+'/messages');
+        const kind=notice.title.startsWith('إسناد')?(notice.title.includes('مناوبة')?'duty':'coverage'):'';
+        const id=inbox.doc().id;
+        return [{ref:inbox.doc(kind?'assignment-'+kind+'-'+id:id),
           data:{title:notice.title,body:notice.body.slice(0,1000),sender:user,sentAt:firebase.firestore.FieldValue.serverTimestamp()}}];
       });
     },

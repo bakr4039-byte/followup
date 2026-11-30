@@ -144,6 +144,10 @@ service cloud.firestore {
       exists(/databases/$(database)/documents/staffInbox/$(uid)/messages/$(messageId)) &&
       request.resource.data.keys().hasOnly(['openedAt']) &&
       request.resource.data.openedAt == request.time;
+    allow get: if receiptId == 'accepted' && messageId.matches('assignment-(duty|coverage)-.*') && (admin() || recipient());
+    allow create: if receiptId == 'accepted' && messageId.matches('assignment-(duty|coverage)-.*') && recipient() &&
+      exists(/databases/$(database)/documents/staffInbox/$(uid)/messages/$(messageId)) &&
+      request.resource.data.keys().hasOnly(['acceptedAt']) && request.resource.data.acceptedAt == request.time;
   }
   match /config/staffWebPush {
     allow get: if receivesStaffNotifications();
