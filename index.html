@@ -1211,6 +1211,16 @@ $('fsBtn').onclick=async()=>{const el=$('boardView');try{if(document.fullscreenE
 const dueSeen=new Set();let dueInit=false,dueHide=0,dueExpanded=false;
 function overdueList(){if(state.week!==CUR_WEEK||state.role==null||isMon()||!state.db)return [];const ti=todayIdx();if(ti<0)return [];const now=riyadh().min;
   return scope().filter(s=>(state.role<0||s.sup===state.role)&&!(state.logs[s.id]&&ST[state.logs[s.id].status])&&(s.day<ti||(s.day===ti&&now>=toMin(SLOTS[s.slot][2])+10)))}
+window.__FUACC.overdueLessons = () => onlineWeek() ? overdueList().map(s => ({
+  id:s.id, label:DAYS[s.day].n + ' · ' + s.label + ' · ' + s.subj + ' · ' + s.teacher
+})) : [];
+window.__FUACC.openOverdueLesson = id => {
+  const lesson = overdueList().find(s => s.id === id);
+  if (lesson && onlineWeek()) openDrawer(lesson.id);
+};
+window.__FUACC.openOverdueReport = () => {
+  state.from=0;state.to=4;paintDayOpts();$('fStatus').value='pending';setView('report');
+};
 function renderDue(){if(!onlineWeek()){$("dueBar").hidden=true;window.ActionReminders&&window.ActionReminders.set('overdue-lessons',[]);return;}const list=overdueList(),bar=$('dueBar');window.ActionReminders&&window.ActionReminders.set('overdue-lessons',list.length?[{label:'لم تُرصد بعد: '+list.length+' حصة انتهت',open:()=>{const b=$('vSchedule');if(b)b.click()}}]:[]);const ti=todayIdx();
   const fresh=list.filter(s=>s.day===ti&&!dueSeen.has(s.id));fresh.forEach(s=>dueSeen.add(s.id));
   if(dueInit&&fresh.length&&'Notification' in window&&Notification.permission==='granted'){try{new Notification('حصص انتهت ولم تُرصد',{body:fresh.slice(0,4).map(s=>`${s.label} · ${s.subj} · ${s.teacher}`).join('\n'),tag:'due-'+fresh[0].id})}catch(e){}dueHide=0}
@@ -1220,7 +1230,7 @@ function renderDue(){if(!onlineWeek()){$("dueBar").hidden=true;window.ActionRemi
   const canAsk='Notification' in window&&Notification.permission==='default';
   bar.innerHTML=`<b>⏰ ${list.length} حصة انتهت ولم تُرصد بعد</b><div class="dchips">${list.slice(0,dueExpanded?60:3).map(s=>`<button class="dchip" data-open="${s.id}">${s.day===ti?'':DAYS[s.day].n+' · '}${esc(s.label)} · ${esc(s.subj)} · ${esc(s.teacher)}</button>`).join('')}${list.length>3?`<button class="iconbtn" id="dueMore" type="button" aria-expanded="${dueExpanded}">${dueExpanded?'عرض أقل':'+ '+(list.length-3)+' أخرى'}</button>`:''}${older&&!dueExpanded?`<span class="note">(${older} من أيام سابقة)</span>`:''}</div>${canAsk?'<button class="iconbtn" id="dueNotif">تفعيل إشعارات المتصفح</button>':''}<button class="iconbtn" id="dueAll">عرضها في السجل</button><button class="iconbtn" id="dueHide" aria-label="إخفاء">إخفاء</button>`;
   bar.hidden=false;
-  $('dueAll').onclick=()=>{state.from=0;state.to=4;paintDayOpts();$('fStatus').value='pending';setView('report')};
+  $('dueAll').onclick=window.__FUACC.openOverdueReport;
   $('dueHide').onclick=()=>{dueHide=list.length;bar.hidden=true};
   const more=$('dueMore');if(more)more.onclick=()=>{dueExpanded=!dueExpanded;renderDue()};
   const nb=$('dueNotif');if(nb)nb.onclick=async()=>{try{const r=await Notification.requestPermission();toast(r==='granted'?'تم تفعيل الإشعارات':'لم تُفعّل الإشعارات')}catch(e){}renderDue()}}
@@ -1822,12 +1832,12 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-navigation.js?v=layout-20261130"></script>
 <script src="school-shell.js?v=20261127-1"></script>
 <script src="pending-assignments.js?v=linked-identities-20261109-1"></script>
-<script src="home-dashboard.js?v=layout-20261130"></script>
+<script src="home-dashboard.js?v=tracking-20261130"></script>
 <script src="school-tick.js?v=20261127-1"></script>
 <script src="school-profiles.js?v=20261127-tick"></script>
 <script src="school-supervision.js?v=20261127-tick"></script>
 <script src="school-forms.js?v=20261127-tick"></script>
-<script src="school-timetable.js?v=20261130-alerts"></script>
+<script src="school-timetable.js?v=tracking-20261130"></script>
 </body>
 <script src="student-attendance.js?v=20261126-weekly"></script>
 <script src="activity-log.js?v=20261127-1"></script>
@@ -1836,9 +1846,5 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-audit.js?v=20261127-m48"></script>
 <script src="school-backup.js?v=20261127-1"></script>
 <script src="noor-import.js?v=20261127-1"></script>
-<script src="staff-push.js?v=20261130-push"></script><script src="staff-notifications.js?v=layout-20261130"></script>
+<script src="staff-push.js?v=20261130-push"></script><script src="staff-notifications.js?v=tracking-20261130"></script>
 </html>
-
-
-
-
