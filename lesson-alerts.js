@@ -19,7 +19,7 @@ function todayLessons(o){
 function due(lessons,nowMin){return lessons.filter(s=>s.start-nowMin<=LEAD&&s.start-nowMin>=-5)}
 const api={riyadhNow,weekOf,startMin,todayLessons,due,LEAD};root.LessonAlerts=api;if(typeof module==='object')module.exports=api;
 if(!root.document||!root.firebase)return;
-let name=null,uid=null,week='',modes={},onsite=null,subs={};
+let name=null,uid=null,week='',modes={},onsite=null,subs={},loading=null,lastLoaded=0;
 const DAY_NAMES=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس'];
 // Substitution lessons assigned to this teacher this week (config/subs-<week>: {map:{lessonId:{t:substitute,o:original}}}).
 function mySubstitutions(now){
@@ -29,32 +29,58 @@ function mySubstitutions(now){
     if(l.day<now.dow||(l.day===now.dow&&start!=null&&start+50<now.min))return null;
     return {day:l.day,start,range,label:'حصة انتظار مسندة إليك: '+l.subj+' · '+T.classLabel('remote',l.cls)+' · '+DAY_NAMES[l.day]+' '+range+(x.o?' · بدلًا من '+x.o:'')}}).filter(Boolean).sort((a,b)=>a.day-b.day||a.start-b.start);
 }
-function post(list){
+function post(list, date){
   if(!root.ActionReminders)return;
-  root.ActionReminders.set('lesson-alerts',list.map(s=>({label:'حصتك القادمة: '+s.subject+' · '+s.cls+' · '+s.range+(s.mode==='remote'?' (عن بُعد)':' (حضوري)'),
+  root.ActionReminders.set('lesson-alerts',list.map(s=>({key:uid+':'+date+':lesson:'+s.id,deviceText:'حصتك ستبدأ قريبًا. افتح المنصة لعرض التفاصيل.',label:'حصتك القادمة: '+s.subject+' · '+s.cls+' · '+s.range+(s.mode==='remote'?' (عن بُعد)':' (حضوري)'),
     open:()=>{const b=document.querySelector('.school-sidebar-links [data-workspace-key="schedule"]');if(b)b.click()}})));
 }
 async function load(){
-  const db=firebase.firestore(),now=riyadhNow();week=weekOf(now.date,now.dow);
-  const [m,o,sb]=await Promise.all([db.doc('weekModes/'+week).get().catch(()=>null),db.doc('config/subs-onsite-data').get().catch(()=>null),db.doc('config/subs-'+week).get().catch(()=>null)]);
-  modes=m&&m.exists?{[week]:m.data()}:{};onsite=o&&o.exists?o.data():null;
-  const sv=sb&&sb.exists?sb.data():null;subs=sv&&sv.map&&typeof sv.map==='object'?sv.map:{};
+  const db=firebase.firestore(),now=riyadhNow(),key=weekOf(now.date,now.dow);
+  const account=uid;
+  if(loading?.account===account&&loading.key===key)return loading.promise;
+  const promise=Promise.all([
+    db.doc('weekModes/'+key).get(),
+    db.doc('config/subs-onsite-data').get(),
+    db.doc('config/subs-'+key).get()
+  ]).then(([m,o,sb])=>{
+    if(uid!==account)return;
+    week=key;
+    modes=m.exists?{[key]:m.data()}:{};
+    onsite=o.exists?o.data():null;
+    const sv=sb.exists?sb.data():null;
+    subs=sv?.map&&typeof sv.map==='object'?sv.map:{};
+    lastLoaded=Date.now();
+  }).catch(()=>{}).finally(()=>{if(loading?.promise===promise)loading=null});
+  loading={account,key,promise};
+  return promise;
 }
 async function refresh(user){
-  if(!user){uid=null;name=null;post([]);return}
-  if(uid===user.uid&&name!==null)return;
-  uid=user.uid;
-  try{const p=await firebase.firestore().doc('teacherProfiles/'+user.uid).get();name=p.exists?(p.data().scheduleName||''):'';if(name)await load()}catch(e){name=''}
+  uid=user?.uid||null;
+  name=null;
+  week='';
+  lastLoaded=0;
+  post([]);
+  root.ActionReminders?.set('substitutions',[]);
+  if(!user)return;
+  try{
+    const p=await firebase.firestore().doc('teacherProfiles/'+user.uid).get();
+    if(uid!==user.uid)return;
+    const profile=p.data();
+    name=profile?.active===true&&profile.loginDisabled!==true?profile.scheduleName||profile.name||'':'';
+  }catch(e){return}
   tick();
 }
 async function tick(){
   if(!name){post([]);if(root.ActionReminders)root.ActionReminders.set('substitutions',[]);return}
-  const now=riyadhNow();if(now.dow<0||now.dow>4){post([]);if(root.ActionReminders)root.ActionReminders.set('substitutions',[]);return}
-  if(weekOf(now.date,now.dow)!==week){try{await load()}catch(e){}}
+  const now=riyadhNow();if(now.dow<0||now.dow>4){post([]);root.WrittenDuties?.remindToday(now,'holiday',uid);if(root.ActionReminders)root.ActionReminders.set('substitutions',[]);return}
+  const account=uid, key=weekOf(now.date,now.dow);
+  if(key!==week||Date.now()-lastLoaded>=120000)await load();
+  if(uid!==account||key!==week||!name)return;
   const mode=root.WeekModes?root.WeekModes.dayMode(modes,week,now.dow):'remote';
-  post(due(todayLessons({name,mode,day:now.dow,remote:typeof S!=='undefined'?S:[],onsite}),now.min));
+  post(due(todayLessons({name,mode,day:now.dow,remote:typeof S!=='undefined'?S:[],onsite}),now.min),now.date);
+  root.WrittenDuties?.remindToday(now,mode,uid);
   if(root.ActionReminders)root.ActionReminders.set('substitutions',mode==='holiday'?[]:mySubstitutions(now).map(x=>({label:x.label,open:()=>{const b=document.querySelector('.school-sidebar-links [data-workspace-key="schedule"]');if(b)b.click()}})));
 }
-function start(){if(!firebase.apps||!firebase.apps.length){setTimeout(start,500);return}firebase.auth().onAuthStateChanged(refresh);setInterval(tick,30000)}
+function start(){if(!firebase.apps||!firebase.apps.length){setTimeout(start,500);return}firebase.auth().onAuthStateChanged(refresh);setInterval(tick,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()})}
 start();
 })(typeof window==='undefined'?globalThis:window);

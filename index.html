@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
-<head><script src="action-reminders.js?v=20261126-1"></script><script src="record-workflow.js?v=coordinator-20261110-2"></script><script src="week-modes.js?v=daily-20261108-1"></script><script src="onsite-schedule.js?v=20261109-1"></script>
+<head><script src="action-reminders.js?v=20261130-broadcast"></script><script src="record-workflow.js?v=coordinator-20261110-2"></script><script src="week-modes.js?v=daily-20261108-1"></script><script src="onsite-schedule.js?v=20261109-1"></script>
 <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.google.com https://www.recaptcha.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://www.google.com https://api.github.com https://cdnjs.cloudflare.com https://www.gstatic.com data: blob:; worker-src 'self' blob: https://cdnjs.cloudflare.com; frame-src 'self' blob: data: https://www.google.com https://www.recaptcha.net https://alsahafa-followup.firebaseapp.com; media-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'"><meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="theme-color" content="#116c59">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -389,6 +389,7 @@ body{padding-bottom:40px}.gate{padding-bottom:56px}.drawer{bottom:32px!important
       <span class="pill rolepill" id="rolePill" hidden></span>
       <button class="iconbtn" id="namesBtn" hidden>الإعدادات وكلمات المرور</button>
       <button class="iconbtn" id="pwBtn" hidden>تغيير كلمة المرور</button>
+      <button class="iconbtn" type="button" id="sendStaffNotification" hidden>إرسال إشعار للجميع</button>
       <button class="iconbtn" id="logoutBtn" hidden>تسجيل الخروج</button>
     </div>
   </header>
@@ -584,7 +585,7 @@ body{padding-bottom:40px}.gate{padding-bottom:56px}.drawer{bottom:32px!important
     <div id="gateMsg" class="hint" style="text-align:center">جارٍ التحميل…</div>
     <form id="loginForm" hidden style="display:grid;gap:14px">
       <div class="field"><span class="lbl">الدخول بصفة</span><div class="roles" id="roles"></div></div>
-      <div class="field"><label for="pw">كلمة المرور</label><input id="pw" type="password" autocomplete="current-password" required></div>
+      <div class="field"><label for="pw">كلمة المرور</label><input id="pw" name="password" type="password" autocomplete="current-password" required></div>
       <p class="err" id="loginErr"></p>
       <button class="btn" type="submit">دخول</button>
     </form>
@@ -654,7 +655,7 @@ window.FIREBASE_CONFIG = {
       try{
         if(!firebase.apps.length){var primary=firebase.initializeApp(cfg);FollowupAppCheck.activate(primary);}
         var a=firebase.auth();
-        try{await a.setPersistence(firebase.auth.Auth.Persistence.SESSION)}catch(e){}
+        try{await a.setPersistence(firebase.auth.Auth.Persistence.LOCAL)}catch(e){}
         var u=await new Promise(function(r){var off=a.onAuthStateChanged(function(x){off();r(x)})});
         // Visitors stay signed out. Database rules require an approved staff UID.
         return {fs:firebase.firestore(),uid:u&&u.uid,auth:a,cfg:cfg};
@@ -1764,6 +1765,16 @@ render();
   state.user=user;state.downloads=downloads;state.authApi=authApi;
   if(!db){showGate('none','لم يتم ربط المنصة بقاعدة البيانات بعد. أضف إعدادات Firebase في الملف، وتأكد من تفعيل Firestore وتسجيل الدخول المجهول (Anonymous).');return}
   state.db=db;
+  if(new URLSearchParams(location.search).get('source')==='app'){
+    const email=authApi?.current()?.email||'';
+    const personalPages={
+      'teachers.alsahafa-followup.invalid':'teacher.html',
+      'employees.alsahafa-followup.invalid':'employee.html',
+      'accountability.alsahafa-followup.invalid':'recorder.html'
+    };
+    const page=personalPages[email.split('@').at(-1)];
+    if(page){location.replace(page);return}
+  }
   if(user){try{state.uid=await user.id()}catch(e){}
     try{const w=await user.can('data.write');if(w===false){state.canWrite=false;showBanner('لديك صلاحية الاطلاع فقط. اطلب من مدير المنصة صلاحية «مساهم» للرصد.')}}catch(e){}
     try{state.isEditor=await user.canEdit()}catch(e){}}
@@ -1803,8 +1814,8 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="recorder-accounts.js?v=20261108-1"></script>
 <script src="personnel-tasks-admin.js?v=bounded-save-20261110-1"></script>
 <script src="teacher-provision.js?v=personnel-3"></script>
-<script src="duty-fields.js?v=20261109-1"></script>
-<script src="written-duties.js?v=coordinator-20261110-2"></script>
+<script src="duty-fields.js?v=20261130-alerts"></script>
+<script src="written-duties.js?v=20261130-alerts"></script>
 <script src="school-operations.js?v=20261126-nodup"></script>
 <link rel="stylesheet" href="school-navigation.css?v=20261109-1">
 <link rel="stylesheet" href="ui-polish.css?v=20261127-mobile">
@@ -1816,7 +1827,7 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-profiles.js?v=20261127-tick"></script>
 <script src="school-supervision.js?v=20261127-tick"></script>
 <script src="school-forms.js?v=20261127-tick"></script>
-<script src="school-timetable.js?v=20261126-nodup"></script>
+<script src="school-timetable.js?v=20261130-alerts"></script>
 </body>
 <script src="student-attendance.js?v=20261126-weekly"></script>
 <script src="activity-log.js?v=20261127-1"></script>
@@ -1825,6 +1836,7 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-audit.js?v=20261127-m48"></script>
 <script src="school-backup.js?v=20261127-1"></script>
 <script src="noor-import.js?v=20261127-1"></script>
+<script src="staff-notifications.js?v=20261130-broadcast"></script>
 </html>
 
 

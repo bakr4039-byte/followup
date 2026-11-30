@@ -29,11 +29,18 @@ const ONSITE_TIMES={
   3:[['7:00','7:50'],['7:50','8:40'],['8:40','9:30'],['9:55','10:45'],['10:45','11:35'],['11:35','12:20'],['12:30','1:00']]
 };
 ONSITE_TIMES[2]=ONSITE_TIMES[1];
-const ONSITE_BREAKS={1:'الطابور 6:45 – 7:00 · الفسحة الأولى 8:40 – 9:05 · الفسحة الثانية (الصلاة) 12:20 – 12:30',3:'الطابور 6:45 – 7:00 · الفسحة الأولى 9:30 – 9:55 · الفسحة الثانية (الصلاة) 12:20 – 12:30'};
-ONSITE_BREAKS[2]=ONSITE_BREAKS[1];
+const ASSEMBLY = '6:45 – 7:00';
+const FIRST_BREAK = {1: '8:40 – 9:05', 3: '9:30 – 9:55'};
+function onsiteDutyTime(part) {
+  if (part === 'morning') return ASSEMBLY;
+  if (part === 'evening') return ONSITE_TIMES[1].at(-1)[1] + ' م';
+  if (part === 'first-second') return FIRST_BREAK[1];
+  if (part === 'third') return FIRST_BREAK[3];
+  return '';
+}
 function gradeOf(classId){const m=/^g([123])-/.exec(classId||'');return m?Number(m[1]):0}
 function periodTime(type,period,classId){const t=type==='remote'?REMOTE_TIMES[period-1]:(ONSITE_TIMES[gradeOf(classId)]||[])[period-1];return t?t[0]+' – '+t[1]:''}
-const api={remoteSessions,onsiteSessions,teacherLinks,classLabel,norm,periodTime,gradeOf};root.SchoolTimetable=api;if(typeof module==='object')module.exports=api;
+const api={remoteSessions,onsiteSessions,teacherLinks,classLabel,norm,periodTime,gradeOf,onsiteDutyTime};root.SchoolTimetable=api;if(typeof module==='object')module.exports=api;
 if(!root.document||!root.__FUACC)return;
 const F=root.__FUACC,$=id=>document.getElementById(id);
 let section=null,btn=null,tab='remote',classSel='',teacherSel='',onsite=null,profiles=null,loading=false,error='',queued=false;
@@ -61,8 +68,8 @@ async function load(force){
 function times(type,i,classId){return periodTime(type,i+1,classId)}
 // Onsite day layout with assembly, breaks and prayer in place, per grade (approved bell schedule).
 const ONSITE_LAYOUT={
-  1:[{b:'الطابور',t:'6:45 – 7:00',k:'line'},1,2,{b:'الفسحة الأولى',t:'8:40 – 9:05',k:'break'},3,4,5,6,{b:'الفسحة الثانية · الصلاة',t:'12:20 – 12:30',k:'prayer'},7],
-  3:[{b:'الطابور',t:'6:45 – 7:00',k:'line'},1,2,3,{b:'الفسحة الأولى',t:'9:30 – 9:55',k:'break'},4,5,6,{b:'الفسحة الثانية · الصلاة',t:'12:20 – 12:30',k:'prayer'},7]
+  1:[{b:'الطابور',t:ASSEMBLY,k:'line'},1,2,{b:'الفسحة الأولى',t:FIRST_BREAK[1],k:'break'},3,4,5,6,{b:'الفسحة الثانية · الصلاة',t:'12:20 – 12:30',k:'prayer'},7],
+  3:[{b:'الطابور',t:ASSEMBLY,k:'line'},1,2,3,{b:'الفسحة الأولى',t:FIRST_BREAK[3],k:'break'},4,5,6,{b:'الفسحة الثانية · الصلاة',t:'12:20 – 12:30',k:'prayer'},7]
 };
 ONSITE_LAYOUT[2]=ONSITE_LAYOUT[1];
 function gridHtml(type,sessions,data){

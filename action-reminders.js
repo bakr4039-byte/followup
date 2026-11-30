@@ -14,21 +14,48 @@
     const b = document.querySelector('.school-sidebar-links [data-workspace-key="' + key + '"]') || document.getElementById(ids[key]);
     if (b && b.closest('.school-sidebar-links')) b.click();
   }
-  function act(item, event) { reveal(item.label); if (item.open) item.open(event); }
+  function act(item, event) { if (!item.broadcast) reveal(item.label); if (item.open) item.open(event); }
   function seen() { try { return new Set(JSON.parse(sessionStorage.getItem(SEEN) || '[]')); } catch (e) { return new Set(); } }
-  function notifyNew(items) {
-    const known = seen(), fresh = items.filter((i) => !known.has(i.label));
-    items.forEach((i) => known.add(i.label));
-    try { sessionStorage.setItem(SEEN, JSON.stringify(Array.from(known).slice(-200))); } catch (e) {}
-    if (!fresh.length || !document.hidden || !('Notification' in root) || Notification.permission !== 'granted') return;
-    const title = fresh.length === 1 ? 'طلب جديد في المنصة' : 'لديك ' + fresh.length + ' طلبات جديدة';
-    const opts = { body: fresh.slice(0, 3).map((i) => i.label).join('\n'), icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', tag: 'reminders', lang: 'ar', dir: 'rtl' };
-    const fallback = () => { try { new Notification(title, opts); } catch (e) {} };
-    if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then((r) => r.showNotification(title, opts)).catch(fallback); else fallback();
+  let notifying = false;
+  async function showDeviceNotification(title, body, tag) {
+    const options = {
+      body, tag, icon: 'assets/icon-192.png', badge: 'assets/icon-192.png',
+      lang: 'ar', dir: 'rtl', data: { url: root.location.pathname }
+    };
+    const registration = await navigator.serviceWorker?.getRegistration();
+    if (registration?.active) {
+      await registration.showNotification(title, options);
+    } else {
+      const notification = new Notification(title, options);
+      notification.onclick = () => root.focus();
+    }
+  }
+  async function notifyNew(items) {
+    if (notifying || root.Notification?.permission !== 'granted') return;
+    const known = seen();
+    const fresh = items.filter(item => !item.delivered && !known.has(item.key || item.label));
+    if (!fresh.length) return;
+    notifying = true;
+    try {
+      const body = fresh.length === 1 && fresh[0].deviceText
+        ? fresh[0].deviceText
+        : 'افتح حسابك في المنصة للاطلاع على الإشعارات.';
+      await showDeviceNotification('ثانوية الصحافة · إشعارات المتابعة', body, 'reminders');
+      fresh.forEach(item => { known.add(item.key || item.label); item.onDelivered?.(); });
+      try { sessionStorage.setItem(SEEN, JSON.stringify(Array.from(known).slice(-200))); } catch (e) {}
+    } catch (e) {
+      // Leave reminders unread so a later refresh can retry delivery.
+    } finally {
+      notifying = false;
+      if (items.length && Array.from(groups.values()).flat().some(item => !items.includes(item) && !item.delivered && !known.has(item.key || item.label))) {
+        notifyNew(Array.from(groups.values()).flat());
+      }
+    }
   }
   function ensureBell() {
     const links = document.querySelector('.school-sidebar-links');
-    if (!links) return false;
+    const recorderHeader = document.getElementById('acClose')?.closest('.drawer-head');
+    if (!links && !recorderHeader) return false;
     if (bell && bell.isConnected) return true;
     bell = document.createElement('button');
     bell.type = 'button'; bell.id = 'notifyBell'; bell.className = 'nc-bell';
@@ -38,7 +65,8 @@
     bell.addEventListener('click', (e) => { e.stopPropagation(); expanded = !expanded; panel.hidden = !expanded; bell.setAttribute('aria-expanded', String(expanded)); });
     panel.addEventListener('click', (e) => e.stopPropagation());
     const home = document.getElementById('schoolHomeLink');
-    if (home && home.parentElement === links) home.after(bell, panel); else links.prepend(bell, panel);
+    if (links && home?.parentElement === links) home.after(bell, panel);
+    else (links || recorderHeader).prepend(bell, panel);
     return true;
   }
   function paintBell(items) {
@@ -60,19 +88,43 @@
       go.onclick = (event) => { expanded = false; panel.hidden = true; bell.setAttribute('aria-expanded', 'false'); act(item, event); };
       const wa = document.createElement('a'); wa.textContent = 'واتساب'; wa.target = '_blank'; wa.rel = 'noopener';
       wa.href = 'https://wa.me/?text=' + encodeURIComponent(item.label + '\n' + root.location.origin + root.location.pathname);
-      actions.append(go, wa); row.appendChild(actions); panel.appendChild(row);
+      actions.append(go); if (!item.broadcast) actions.append(wa); row.appendChild(actions); panel.appendChild(row);
     }
-    if ('Notification' in root && Notification.permission === 'default') {
-      const en = document.createElement('button'); en.type = 'button'; en.className = 'nc-enable'; en.textContent = 'تفعيل تنبيهات الجهاز';
-      en.onclick = () => { Notification.requestPermission().then(() => paint()).catch(() => {}); };
+    const en = document.createElement('button');
+    en.type = 'button'; en.className = 'nc-enable';
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    if (!root.Notification) {
+      status.textContent = 'لتلقي تنبيهات الآيفون، أضف المنصة إلى الشاشة الرئيسية وافتحها من هناك.';
+    } else if (Notification.permission === 'denied') {
+      status.textContent = 'تنبيهات الجهاز محظورة. اسمح بالإشعارات في إعدادات الموقع.';
+    } else {
+      en.textContent = Notification.permission === 'granted' ? 'اختبار تنبيهات الجهاز' : 'تفعيل تنبيهات الجهاز';
+      en.onclick = async () => {
+        try {
+          const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+          if (permission !== 'granted') {
+            status.textContent = 'لم يتم السماح بتنبيهات الجهاز. تحقق من إعدادات الموقع.';
+            return;
+          }
+          await showDeviceNotification('اختبار تنبيهات المنصة', 'تم تفعيل تنبيهات الجهاز.', 'followup-test');
+          en.textContent = 'اختبار تنبيهات الجهاز';
+          status.textContent = 'أُرسل التنبيه التجريبي إلى هذا الجهاز.';
+          notifyNew(Array.from(groups.values()).flat());
+        } catch (e) {
+          status.textContent = 'تعذر عرض التنبيه. تحقق من إعدادات إشعارات الجهاز.';
+        }
+      };
       panel.appendChild(en);
     }
+    panel.appendChild(status);
   }
   function paint() {
     const items = Array.from(groups.values()).flat();
     paintBell(items);
     notifyNew(items);
-    if (!host && !items.length) return;
+    const requests = items.filter(item => !item.broadcast);
+    if (!host && !requests.length) return;
     if (!host) {
       host = document.createElement('section');
       host.id = 'actionReminders';
@@ -82,18 +134,18 @@
       const account = document.getElementById('account');
       (account || document.querySelector('main') || document.body).prepend(host);
     }
-    host.hidden = !items.length;
+    host.hidden = !requests.length;
     host.replaceChildren();
-    if (!items.length) return;
+    if (!requests.length) return;
     const title = document.createElement('h3');
     title.style.margin = '0 0 10px';
-    title.textContent = 'لديك ' + items.length + ' طلب يحتاج إجراء منك';
+    title.textContent = 'لديك ' + requests.length + ' طلب يحتاج إجراء منك';
     title.setAttribute('role', 'status');
     host.appendChild(title);
     const note = document.createElement('p');
     note.textContent = 'تظهر الطلبات حتى إتمام الرد أو التوقيع أو الإجراء المطلوب.';
     host.appendChild(note);
-    for (const item of items) {
+    for (const item of requests) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'btn';

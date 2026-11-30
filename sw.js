@@ -21,3 +21,16 @@ self.addEventListener('fetch',e=>{
     return res;
   }).catch(()=>caches.match(req)));
 });
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const page = event.notification.data?.url || 'index.html';
+  const url = new URL(page, self.registration.scope);
+  if (url.origin !== self.location.origin || !url.href.startsWith(self.registration.scope)) return;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const existing = windows.find(client => new URL(client.url).pathname === url.pathname);
+    if (existing) return existing.focus();
+    return self.clients.openWindow(url.href);
+  })());
+});

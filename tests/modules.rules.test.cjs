@@ -1,7 +1,7 @@
 // Rules tests for the school modules added in Nov 2026: announcements (and the public display screen) and school radio.
 const {test,before,after}=require('node:test');
 const {initializeTestEnvironment,assertSucceeds,assertFails}=require('@firebase/rules-unit-testing');
-const {doc,setDoc,getDoc,getDocs,collection,query,where,updateDoc,deleteDoc,serverTimestamp}=require('firebase/firestore');
+const {doc,setDoc,getDoc,getDocs,collection,query,where,orderBy,limit,updateDoc,deleteDoc,serverTimestamp}=require('firebase/firestore');
 const fs=require('node:fs');let env;
 before(async()=>{
   env=await initializeTestEnvironment({projectId:'demo-followup-modules',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
@@ -89,4 +89,27 @@ test('activity log: append-only, own name, server time, manager reads',async()=>
   await assertFails(updateDoc(doc(db('admin'),'activityLog/a1'),{target:'تزوير'}));
   await assertFails(deleteDoc(doc(db('admin'),'activityLog/a1')));
   await assertFails(deleteDoc(doc(db('teacher'),'activityLog/a1')));
+});
+
+test('staff notifications: manager sends, active personnel read, and records are immutable', async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    const f = context.firestore();
+    await setDoc(doc(f, 'accountabilityRecorders/rec'), {active:true});
+    await setDoc(doc(f, 'teacherProfiles/disabledTeacher'), {active:true,loginDisabled:true});
+  });
+  const message = {title:'إشعار عام',body:'مضمون الإشعار',sender:'admin',sentAt:ts()};
+  const ref = uid => doc(db(uid), 'staffNotifications/message');
+  const inbox = firestore => query(collection(firestore, 'staffNotifications'), orderBy('sentAt', 'desc'), limit(40));
+  await assertSucceeds(setDoc(ref('admin'), message));
+  for (const uid of ['admin', 'teacher', 'emp', 'staff0', 'rec']) {
+    await assertSucceeds(getDocs(inbox(db(uid))));
+  }
+  await assertFails(getDocs(inbox(anon())));
+  await assertFails(getDocs(inbox(db('unrelated'))));
+  await assertFails(getDocs(inbox(db('disabledTeacher'))));
+  await assertFails(getDocs(collection(db('teacher'), 'staffNotifications')));
+  await assertFails(setDoc(doc(db('teacher'), 'staffNotifications/other'), {...message,sender:'teacher'}));
+  await assertFails(setDoc(doc(db('admin'), 'staffNotifications/other'), {...message,sender:'other'}));
+  await assertFails(updateDoc(ref('admin'), {body:'تعديل'}));
+  await assertFails(deleteDoc(ref('admin')));
 });
