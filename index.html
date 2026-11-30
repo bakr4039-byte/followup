@@ -1212,8 +1212,26 @@ const dueSeen=new Set();let dueInit=false,dueHide=0,dueExpanded=false;
 function overdueList(){if(state.week!==CUR_WEEK||state.role==null||isMon()||!state.db)return [];const ti=todayIdx();if(ti<0)return [];const now=riyadh().min;
   return scope().filter(s=>(state.role<0||s.sup===state.role)&&!(state.logs[s.id]&&ST[state.logs[s.id].status])&&(s.day<ti||(s.day===ti&&now>=toMin(SLOTS[s.slot][2])+10)))}
 window.__FUACC.overdueLessons = () => onlineWeek() ? overdueList().map(s => ({
-  id:s.id, label:DAYS[s.day].n + ' · ' + s.label + ' · ' + s.subj + ' · ' + s.teacher
+  id:s.id, role:s.sup, week:state.week, label:DAYS[s.day].n + ' · ' + s.label + ' · ' + s.subj + ' · ' + s.teacher
 })) : [];
+window.__FUACC.responsibleRoleName = role => isSupRole(role) ? roleName(role) : '';
+window.__FUACC.todayRecording = () => {
+  const day = todayIdx();
+  if (state.role !== -1 || state.week !== CUR_WEEK || !logsReady || !weekModesReady || day < 0 || !onlineWeek(state.week,day)) return null;
+  const total = counts(onlineLessons(state.week).filter(lesson => lesson.day === day));
+  return {recorded:total.total-total.pending,pending:total.pending};
+};
+const focusParams = new URLSearchParams(location.search);
+const focusRecording = focusParams.get('recordLesson');
+const focusRecordingWeek = focusParams.get('recordWeek');
+let recordingOpened = false;
+function checkRecordingLink() {
+  if (recordingOpened || !focusRecording || !state.secure || state.role == null || !logsReady || !weekModesReady) return;
+  if (!/^[-a-z0-9]+$/.test(focusRecording) || focusRecordingWeek !== state.week) return;
+  if (!scope().some(lesson => lesson.id === focusRecording)) return;
+  recordingOpened = true;
+  queueMicrotask(() => openDrawer(focusRecording));
+}
 window.__FUACC.openOverdueLesson = id => {
   const lesson = overdueList().find(s => s.id === id);
   if (lesson && onlineWeek()) openDrawer(lesson.id);
@@ -1295,7 +1313,7 @@ $('stDay').onchange=()=>{state.stDay=+$('stDay').value;renderStaff()};
 $('stPrint').onclick=()=>exportDoc('print','متابعة المسؤولين والمشرفين',[staffPage()]);$('stPdf').onclick=()=>exportDoc('pdf','متابعة المسؤولين والمشرفين',[staffPage()]);
 function renderOverview(){const c=counts(scope().filter(inRange));const teachers=teachersIn(scope().filter(inRange)).length;$('overviewSummary').innerHTML=`<div class="overview-welcome"><h2>المتابعة في مكان واحد</h2><p>${esc(scopeLabel())} · ${teachers} معلم · ${esc(rangeText())}</p></div><div class="overview-metric"><span>حصص الفترة</span><strong>${c.total}</strong><small>كل الحصص ضمن اختيارك</small></div><div class="overview-metric"><span>الحصص المرصودة</span><strong>${c.logged}</strong><small>نسبة الرصد ${pct(c.logged,c.total)}%</small></div><div class="overview-metric"><span>بانتظار الرصد</span><strong>${c.pending}</strong><small>تحتاج استكمال المتابعة</small></div>`}
 function paintLoading(on){let c=$('loadCard');if(!c){c=document.createElement('section');c.id='loadCard';c.className='load-card';c.setAttribute('role','status');c.hidden=true;$('banner').after(c);}if(!on||!weekModeStop){c.hidden=true;clearInterval(loadTimer);loadTimer=null;loadStart=0;loadKey='';return;}if(!loadStart){loadStart=Date.now();loadTimer=setInterval(()=>paintLoading(true),1000);}const sec=Math.floor((Date.now()-loadStart)/1000),slow=sec>=20||!!loadError,key=[weekModesReady,logsReady,loadError,slow].join();if(key!==loadKey){loadKey=key;const step=(ok,t)=>'<li'+(ok?' class="done"':'')+'>'+(ok?'✓ ':'… ')+t+'</li>';c.innerHTML='<div class="load-spin" aria-hidden="true"></div><div><h2>'+(loadError?'تعذّر تحميل بيانات الأسبوع':'جارٍ تحميل بيانات الأسبوع')+'</h2><ul>'+step(weekModesReady,'نوع الأسبوع (عن بُعد / حضوري / إجازة)')+step(weekModesReady&&logsReady,'الرصد والحضور لجميع أيام الأسبوع')+'</ul><p class="note">'+(loadError?'تحقق من الاتصال ثم حدّث الصفحة.':slow?'التحميل يستغرق وقتًا أطول من المعتاد. تحقق من الاتصال أو حدّث الصفحة.':'لا تُعرض الأرقام قبل اكتمال التحميل حتى لا تظهر حصص كأنها لم تُرصد.')+' <span id="loadSec" aria-hidden="true"></span></p>'+(slow?'<button class="btn" type="button" id="loadReload">تحديث الصفحة</button>':'')+'</div>';const r=$('loadReload');if(r)r.onclick=()=>location.reload();}c.hidden=false;const t=$('loadSec');if(t)t.textContent='('+sec+' ث)';}
-function render(){paintWeekMode();applySubs();const loadingNow=state.view!=='attendance'&&(!weekModesReady||(onlineWeek()&&!logsReady&&LOG_VIEWS.includes(state.view)));paintLoading(loadingNow);if(loadingNow){for(const [,id] of Object.values(VIEWS))$(id).hidden=true;$('scheduleView').style.display='none';$('dueBar').hidden=true;$('overviewSummary').hidden=true;return;}$('overviewSummary').hidden=false;renderOverview();renderDue();renderSups();if(isHol(state.day)&&state.view==='schedule'){$('overviewSummary').innerHTML='<div class="overview-welcome"><h2>يوم إجازة</h2><p>'+DAYS[state.day].n+' · لا تُحتسب حصص هذا اليوم في التقارير</p></div>';}else if(!onlineWeek(state.week,state.day)&&state.view==='schedule'){$('overviewSummary').innerHTML='<div class="overview-welcome"><h2>جدول الحصص الحضوري</h2><p>الجدول المعتمد حسب اختيار المدير · '+DAYS[state.day].n+'</p></div><div class="overview-metric"><span>حصص اليوم</span><strong>'+onsiteList(state.day).length+'</strong><small>ضمن التصفية الحالية</small></div>';}for(const [v,[,id]] of Object.entries(VIEWS))$(id).hidden=state.view!==v;$('scheduleView').style.display=state.view==='schedule'?'grid':'none';if(state.view==='attendance')return;if(state.view==='staff'){renderStaff();return}if(state.view==='schedule'){renderDays();renderTimeline();renderRail()}else if(state.view==='report')renderReport();else if(state.view==='teachers')renderTeachers();else renderBoard()}
+function render(){paintWeekMode();applySubs();checkRecordingLink();const loadingNow=state.view!=='attendance'&&(!weekModesReady||(onlineWeek()&&!logsReady&&LOG_VIEWS.includes(state.view)));paintLoading(loadingNow);if(loadingNow){for(const [,id] of Object.values(VIEWS))$(id).hidden=true;$('scheduleView').style.display='none';$('dueBar').hidden=true;$('overviewSummary').hidden=true;return;}$('overviewSummary').hidden=false;renderOverview();renderDue();renderSups();if(isHol(state.day)&&state.view==='schedule'){$('overviewSummary').innerHTML='<div class="overview-welcome"><h2>يوم إجازة</h2><p>'+DAYS[state.day].n+' · لا تُحتسب حصص هذا اليوم في التقارير</p></div>';}else if(!onlineWeek(state.week,state.day)&&state.view==='schedule'){$('overviewSummary').innerHTML='<div class="overview-welcome"><h2>جدول الحصص الحضوري</h2><p>الجدول المعتمد حسب اختيار المدير · '+DAYS[state.day].n+'</p></div><div class="overview-metric"><span>حصص اليوم</span><strong>'+onsiteList(state.day).length+'</strong><small>ضمن التصفية الحالية</small></div>';}for(const [v,[,id]] of Object.entries(VIEWS))$(id).hidden=state.view!==v;$('scheduleView').style.display=state.view==='schedule'?'grid':'none';if(state.view==='attendance')return;if(state.view==='staff'){renderStaff();return}if(state.view==='schedule'){renderDays();renderTimeline();renderRail()}else if(state.view==='report')renderReport();else if(state.view==='teachers')renderTeachers();else renderBoard()}
 
 // filters
 function paintDayOpts(){const o=DAYS.map((d,i)=>`<option value="${i}">${d.n} ${d.h}</option>`).join('');['fFrom','fTo','tFrom','tTo'].forEach(id=>{$(id).innerHTML=o;$(id).value=String(/To$/.test(id)?state.to:state.from)})}
@@ -1832,7 +1850,7 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-navigation.js?v=layout-20261130"></script>
 <script src="school-shell.js?v=20261127-1"></script>
 <script src="pending-assignments.js?v=linked-identities-20261109-1"></script>
-<script src="home-dashboard.js?v=tracking-20261130"></script>
+<script src="home-dashboard.js?v=operations-20261130"></script>
 <script src="school-tick.js?v=20261127-1"></script>
 <script src="school-profiles.js?v=20261127-tick"></script>
 <script src="school-supervision.js?v=20261127-tick"></script>
@@ -1846,5 +1864,5 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-audit.js?v=20261127-m48"></script>
 <script src="school-backup.js?v=20261127-1"></script>
 <script src="noor-import.js?v=20261127-1"></script>
-<script src="staff-push.js?v=20261130-push"></script><script src="staff-notifications.js?v=tracking-20261130"></script>
+<script src="staff-push.js?v=operations-20261130"></script><script src="staff-notifications.js?v=operations-20261130"></script>
 </html>
