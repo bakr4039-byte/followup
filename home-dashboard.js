@@ -101,7 +101,7 @@ function readinessHTML(){
     entries+=row(day.overdue==null?'جارٍ التحقق من الرصد':'حصص اليوم المنتهية بلا رصد: '+day.overdue,
       day.overdue?btn('report','عرض سجل الحصص'):'');
   }
-  return '<section class="hd-block" aria-label="جاهزية اليوم"><h3>جاهزية اليوم · '+esc(day.title)+' · '+modes[day.mode]+'</h3><ul class="hd-todo">'+entries+'</ul></section>';
+  return '<section class="hd-block" aria-label="جاهزية اليوم"><h3>جاهزية اليوم · '+esc(day.title)+' · '+esc(root.__FUACC?.dayContext?.()?.date||'')+' · '+modes[day.mode]+'</h3><ul class="hd-todo">'+entries+'</ul></section>';
 }
 function paint(){
   queued=false;const h=ensure();if(!h)return;
@@ -109,7 +109,7 @@ function paint(){
   homeButton(show);
   if(h.hidden===show)h.hidden=!show;if(!show)return;
   const links=LINKS.filter(([id])=>{const b=$(id);return id==='teacherLinkAudit'?Boolean(root.SchoolTimetable?.openLinkAudit):b&&!b.hidden&&!b.closest('[hidden]')});
-  const html='<div class="hd-hero"><p>'+esc(hijri())+'</p><h2>'+(new Date().getHours()<12?'صباح الخير':'مساء الخير')+'، مدير المدرسة</h2><p>ملخص المتابعة وما ينتظر إجراءك اليوم</p></div>'+
+  const html='<div class="hd-hero"><p>'+esc(hijri())+'</p><h2>رئيسية المدير</h2></div>'+
     readinessHTML()+
     '<section class="hd-block"><h3>مطلوب الآن</h3><ul class="hd-todo">'+todo().map(t=>'<li class="'+(t.kind||'')+'"><span>'+esc(t.text)+'</span>'+(t.overdue?'<button type="button" data-overdue="'+esc(t.overdue)+'">'+esc(t.act)+'</button><button type="button" data-remind="'+esc(t.overdue)+'">ذكّر المسؤول</button>':t.go?'<button type="button" data-go="'+t.go+'">'+esc(t.act)+'</button>':t.scroll?'<button type="button" data-scroll="'+t.scroll+'">'+esc(t.act)+'</button>':'')+'</li>').join('')+'</ul></section>'+
     '<div class="hd-kpis">'+kpis().map(k=>'<div class="hd-kpi"><span>'+esc(k.label)+'</span><strong>'+esc(k.value)+'</strong><small>'+esc(k.hint)+'</small></div>').join('')+'</div>'+
