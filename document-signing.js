@@ -44,7 +44,7 @@ const css=document.createElement('style');css.textContent=`
 `;
 document.head.appendChild(css);
 const main=document.createElement('section');main.id='sigMain';main.hidden=true;
-main.innerHTML=`<div class="sig-head"><h2>التوقيعات والإقرارات</h2><div class="sig-actions"><button id="sigCircularNew" type="button" hidden aria-expanded="false" aria-controls="sigForm">بيان اطلاع جديد</button><button id="sigNew" type="button" hidden aria-expanded="false" aria-controls="sigForm">طلب توقيع ملف PDF</button><button id="sigBack">${standalone?'العودة للمنصة':'إغلاق'}</button></div></div><p>إقرار بالاطلاع والاستلام أو موافقة واعتماد، من حساب المنسوب نفسه.</p><p id="sigMessage" class="sig-error" role="status"></p>
+main.innerHTML=`<div class="sig-head"><h2>التوقيعات والإقرارات</h2><div class="sig-actions"><button id="sigCircularNew" type="button" hidden aria-expanded="false" aria-controls="sigForm">بيان اطلاع جديد</button><button id="sigNew" type="button" hidden aria-expanded="false" aria-controls="sigForm">طلب توقيع ملف PDF</button><button id="sigBack">${standalone?'العودة للمنصة':'إغلاق'}</button></div></div><p>إقرار بالاطلاع والاستلام أو موافقة واعتماد، من حساب المنسوب نفسه.</p><div id="sigStatusHome"><p id="sigMessage" class="sig-error" role="status"></p></div>
 <form id="sigForm" hidden><h3 id="sigFormTitle"></h3>
 <div id="sigCircularFields" hidden>
 <p class="sig-note">يُعبّأ نموذج بيان الاطلاع المعتمد لكل تعميم. يمكنك إرفاق نسخة التعميم ضمن البيان. اختر حتى 36 منسوبًا ليظهروا معًا في صفحة التوقيعات.</p>
@@ -55,7 +55,7 @@ main.innerHTML=`<div class="sig-head"><h2>التوقيعات والإقرارا�
 <label>الصادر من (الجهة المصدرة، اختياري)<input id="sigCircularIssuer" maxlength="100" disabled></label>
 </div>
 <div class="sig-grid"><label>إرفاق التعميم بصيغة PDF (اختياري)<input id="sigCircularAttachment" type="file" accept="application/pdf,.pdf" disabled></label></div>
-</div><div id="sigUploadFields"><div class="sig-grid"><label>عنوان الملف<input id="sigTitle" required maxlength="150"></label><label>ملف PDF — حتى 10 ميجابايت<input id="sigUpload" type="file" accept="application/pdf,.pdf" required></label><label>نوع الإقرار<select id="sigKind"><option value="receipt">اطلعت وأقرّ بالاستلام</option><option value="approval">اطلعت وأوافق</option></select></label></div></div><p class="sig-note">الاطلاع والاستلام لا يعنيان الموافقة على المحتوى. لا يمكن تغيير الملف أو المستلمين بعد الإرسال.</p><div class="sig-actions"><button type="button" id="sigAll">تحديد جميع الحسابات المتاحة</button><button type="button" id="sigNone">إلغاء التحديد</button></div><div id="sigRecipients"></div><p class="sig-note">مربع الاختيار يظهر للحسابات المرتبطة فقط. عبارة «غير مرتبط بحساب دخول» تعني أن المنسوب يحتاج ربط حسابه قبل إرسال طلب الإقرار إليه.</p><div class="sig-actions"><button type="button" id="sigPreview" hidden>معاينة البيان</button><button type="submit" id="sigSend" class="btn primary">رفع الملف وإرسال طلب الإقرار</button></div></form>
+</div><div id="sigUploadFields"><div class="sig-grid"><label>عنوان الملف<input id="sigTitle" required maxlength="150"></label><label>ملف PDF — حتى 10 ميجابايت<input id="sigUpload" type="file" accept="application/pdf,.pdf" required></label><label>نوع الإقرار<select id="sigKind"><option value="receipt">اطلعت وأقرّ بالاستلام</option><option value="approval">اطلعت وأوافق</option></select></label></div></div><p class="sig-note">الاطلاع والاستلام لا يعنيان الموافقة على المحتوى. لا يمكن تغيير الملف أو المستلمين بعد الإرسال.</p><div class="sig-actions"><button type="button" id="sigAll">تحديد جميع الحسابات المتاحة</button><button type="button" id="sigNone">إلغاء التحديد</button></div><div id="sigRecipients"></div><p class="sig-note">مربع الاختيار يظهر للحسابات المرتبطة فقط. عبارة «غير مرتبط بحساب دخول» تعني أن المنسوب يحتاج ربط حسابه قبل إرسال طلب الإقرار إليه.</p><div class="sig-actions"><button type="button" id="sigPreview" hidden>معاينة البيان</button><button type="submit" id="sigSend" class="btn primary" aria-describedby="sigMessage">رفع الملف وإرسال طلب الإقرار</button><div id="sigStatusAction"></div></div></form>
 <div class="sig-filters"><button data-sigfilter="open" aria-pressed="true">تحتاج إجراء</button><button data-sigfilter="archived">الأرشيف</button><button data-sigfilter="all">الكل</button><input id="sigSearch" placeholder="بحث بعنوان الملف"><button id="sigClearPerson" hidden></button></div><div id="sigList" class="sig-grid"></div><div id="sigDetail"></div>`;
 if(teacherPage){const account=document.getElementById('account');account?.prepend(main)}else document.body.appendChild(main);
 const $=id=>document.getElementById(id);
@@ -75,6 +75,9 @@ function refreshPeople(){if(!F)return;const checked=new Set([...document.querySe
 
 let formMode=null;
 function setFormMode(mode){
+ const status=$('sigMessage');
+ const statusHome=$('sigStatusHome'), statusAction=$('sigStatusAction');
+ if(status&&statusHome&&statusAction)(mode?statusAction:statusHome).append(status);
  formMode=mode;
  const circular=mode==='circular';
  $('sigForm').hidden=!mode;
