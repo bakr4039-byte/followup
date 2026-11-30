@@ -19,6 +19,13 @@ const LINKS=[
  ['teacherLinkAudit','فحص ربط حسابات المعلمين','الأسماء غير المرتبطة والمطابقات المتعددة']
 ];
 let host=null,queued=false,last='';
+function favorites(){
+  const owner=root.firebase?.auth().currentUser?.uid;
+  if(!owner)return {key:null,ids:[]};
+  const key='followup-home-shortcuts:'+owner;
+  try{const ids=JSON.parse(localStorage.getItem(key));return {key,ids:Array.isArray(ids)?ids:[]};}
+  catch(error){return {key,ids:[]};}
+}
 function hijri(){try{return new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date())}catch(e){return ''}}
 function ensure(){
   if(host&&host.isConnected)return host;
@@ -26,6 +33,15 @@ function ensure(){
   host=document.createElement('section');host.id='schoolSection-home';host.className='school-workspace-section hd-home';host.hidden=true;
   host.setAttribute('aria-label','الصفحة الرئيسية');
   host.addEventListener('click',e=>{
+    const favorite=e.target.closest('[data-favorite]');
+    if(favorite){
+      const {key,ids}=favorites(),id=favorite.dataset.favorite;
+      if(key&&LINKS.some(([link])=>link===id)){
+        try{localStorage.setItem(key,JSON.stringify(ids.includes(id)?ids.filter(item=>item!==id):[...ids,id]));}catch(error){}
+        paint();
+      }
+      return;
+    }
     const ready=e.target.closest('[data-ready-action]');
     if(ready){
       const F=root.__FUACC,key=ready.dataset.readyAction;
@@ -34,6 +50,8 @@ function ensure(){
       if(key==='coverage')root.DayReadinessUI?.openCoverage();
       if(key==='duty')$('vSchoolDuty')?.click();
       if(key==='report')F?.openOverdueReport?.();
+      if(key==='quality')root.ReadinessTools?.quality();
+      if(key==='prepare')root.ReadinessTools?.nextWeek();
       return;
     }
     const operation=e.target.closest('[data-operation]');
@@ -96,12 +114,13 @@ function readinessHTML(){
     if(day.duties)entries+=day.duties.unassigned.slice(0,5).map(label=>row(label)).join('');
   }else{
     entries+=row(day.missing==null?'جارٍ التحقق من الروابط':'حصص تحتاج رابطًا: '+day.missing.length,btn('schedule','فتح الجدول'));
-    entries+=(day.missing||[]).slice(0,5).map(item=>row(item.label,btn('lesson','إضافة الرابط',item.id))).join('');
+    entries+=(day.missing||[]).map(item=>row(item.label,btn('lesson','إضافة الرابط',item.id))).join('');
+    entries+=row('فحص صلاحية الروابط وتكرارها',btn('quality','فحص الروابط'));
     entries+=row('الحصص الجارية: '+day.active.length,btn('schedule','عرض الحصص'));
     entries+=row(day.overdue==null?'جارٍ التحقق من الرصد':'حصص اليوم المنتهية بلا رصد: '+day.overdue,
       day.overdue?btn('report','عرض سجل الحصص'):'');
   }
-  return '<section class="hd-block" aria-label="جاهزية اليوم"><h3>جاهزية اليوم · '+esc(day.title)+' · '+esc(root.__FUACC?.dayContext?.()?.date||'')+' · '+modes[day.mode]+'</h3><ul class="hd-todo">'+entries+'</ul></section>';
+  return '<section class="hd-block" aria-label="جاهزية اليوم"><h3>جاهزية اليوم · '+esc(day.title)+' · '+esc(root.__FUACC?.dayContext?.()?.date||'')+' · '+modes[day.mode]+'</h3><ul class="hd-todo">'+entries+'</ul>'+btn('prepare','تجهيز الأسبوع القادم')+'</section>';
 }
 function paint(){
   queued=false;const h=ensure();if(!h)return;
@@ -109,12 +128,14 @@ function paint(){
   homeButton(show);
   if(h.hidden===show)h.hidden=!show;if(!show)return;
   const links=LINKS.filter(([id])=>{const b=$(id);return id==='teacherLinkAudit'?Boolean(root.SchoolTimetable?.openLinkAudit):b&&!b.hidden&&!b.closest('[hidden]')});
+  const pinned=favorites().ids;
+  links.sort(([a],[b])=>Number(pinned.includes(b))-Number(pinned.includes(a)));
   const html='<div class="hd-hero"><p>'+esc(hijri())+'</p><h2>رئيسية المدير</h2></div>'+
     readinessHTML()+
     '<section class="hd-block"><h3>مطلوب الآن</h3><ul class="hd-todo">'+todo().map(t=>'<li class="'+(t.kind||'')+'"><span>'+esc(t.text)+'</span>'+(t.overdue?'<button type="button" data-overdue="'+esc(t.overdue)+'">'+esc(t.act)+'</button><button type="button" data-remind="'+esc(t.overdue)+'">ذكّر المسؤول</button>':t.go?'<button type="button" data-go="'+t.go+'">'+esc(t.act)+'</button>':t.scroll?'<button type="button" data-scroll="'+t.scroll+'">'+esc(t.act)+'</button>':'')+'</li>').join('')+'</ul></section>'+
     '<div class="hd-kpis">'+kpis().map(k=>'<div class="hd-kpi"><span>'+esc(k.label)+'</span><strong>'+esc(k.value)+'</strong><small>'+esc(k.hint)+'</small></div>').join('')+'</div>'+
     '<section class="hd-block"><h3>تقارير المتابعة</h3><div class="hd-links">'+OPERATIONS.map(([id,title])=>'<button type="button" class="hd-link" data-operation="'+id+'"><b>'+esc(title)+'</b></button>').join('')+'</div></section>'+
-    '<section class="hd-block"><h3>اختصارات</h3><div class="hd-links">'+links.map(([id,t,n])=>'<button type="button" class="hd-link" data-go="'+id+'"><b>'+esc(t)+'</b><small>'+esc(n)+'</small></button>').join('')+'</div></section>';
+    '<section class="hd-block"><h3>اختصارات</h3><div class="hd-links">'+links.map(([id,t,n])=>'<div><button type="button" class="hd-link" data-go="'+id+'"><b>'+esc(t)+'</b><small>'+esc(n)+'</small></button><button type="button" class="btn ghost" data-favorite="'+id+'" aria-pressed="'+pinned.includes(id)+'" aria-label="تثبيت '+esc(t)+'">'+(pinned.includes(id)?'إلغاء التثبيت':'تثبيت')+'</button></div>').join('')+'</div></section>';
   if(html===last)return;last=html;h.innerHTML=html;
 }
 function schedule(){if(!queued){queued=true;queueMicrotask(paint)}}
@@ -434,4 +455,91 @@ setInterval(schedule,60000);schedule();
     if(!dialog.open)dialog.showModal();
   }
   root.DayReadinessUI={openCoverage};
+})(window);
+
+/* Readiness actions use the same scheduled day-mode records as the timetable. */
+(function(root){
+  'use strict';
+  const F=root.__FUACC;
+  if(!F||!root.document)return;
+  const node=(tag,text)=>{
+    const result=document.createElement(tag);
+    if(text)result.textContent=text;
+    return result;
+  };
+  const action=(title,handler)=>{
+    const button=node('button',title);
+    button.type='button';button.className='btn';button.onclick=handler;
+    return button;
+  };
+  const labels={remote:'عن بُعد',onsite:'حضوري',holiday:'إجازة'};
+  let dialog, content, generation=0;
+  function open(title){
+    if(F.state.role!==-1||!root.firebase?.auth().currentUser)return null;
+    if(!dialog){
+      dialog=node('dialog');
+      dialog.dir='rtl';
+      dialog.style.cssText='width:min(44rem,calc(100% - 24px));max-height:85vh;overflow:auto;padding:18px;border:1px solid #bedad0;border-radius:16px';
+      content=node('section');
+      dialog.append(content,action('إغلاق',()=>dialog.close()));
+      document.body.append(dialog);
+    }
+    const turn=++generation;
+    const heading=node('h2',title);heading.id='readinessToolHeading';
+    dialog.setAttribute('aria-labelledby',heading.id);
+    content.replaceChildren(heading);
+    if(!dialog.open)dialog.showModal();
+    return ()=>dialog.open&&generation===turn&&F.state.role===-1;
+  }
+  function quality(){
+    if(!open('فحص روابط اليوم'))return;
+    const issues=F.todayLinkQuality();
+    if(!issues?.length){
+      content.append(node('p',issues?'لم تظهر روابط غير صالحة أو مشتركة في التوقيت نفسه.':'الفحص متاح بعد تحميل روابط اليوم عن بُعد.'));
+      return;
+    }
+    const list=node('ul');
+    for(const issue of issues){
+      const row=node('li',issue.title+' · '+issue.label+' ');
+      row.append(action('فتح الحصة',()=>{dialog.close();F.openTodayRemote(issue.id)}));
+      list.append(row);
+    }
+    content.append(list);
+  }
+  async function nextWeek(){
+    const current=open('تجهيز الأسبوع القادم');
+    if(!current)return;
+    const status=node('p','جارٍ قراءة الخطة…');status.setAttribute('role','status');content.append(status);
+    try {
+      const plan=await F.nextWeekPlan();
+      if(!current())return;
+      const form=node('div'), preview=node('p');
+      const selects=plan.days.map(day=>{
+        const field=node('label',day.name+' · '+day.date+' ');
+        field.style.display='block';
+        const select=node('select');
+        for(const [key,title] of Object.entries(labels))select.add(new Option(title,key));
+        select.value=day.mode;
+        field.append(select);form.append(field);
+        return select;
+      });
+      const selection=()=>selects.map(select=>select.value);
+      const paint=()=>{
+        const modes=selection();
+        preview.textContent=Object.entries(labels).map(([key,title])=>title+' '+modes.filter(mode=>mode===key).length).join(' · ');
+        if(modes.includes('remote'))preview.append(document.createTextNode(' — راجع روابط أيام عن بُعد قبل بدء الدوام.'));
+        if(modes.includes('onsite'))preview.append(document.createTextNode(' — راجع الجدول والمناوبات للأيام الحضورية.'));
+      };
+      form.onchange=paint;paint();
+      const save=action('اعتماد خطة الأسبوع',async()=>{
+        if(!current())return;
+        save.disabled=true;
+        try{await F.saveNextWeekPlan(plan,selection());if(current())status.textContent='تم حفظ خطة الأسبوع القادم.';}
+        catch(error){if(current()){status.textContent=error.message||'تعذّر الحفظ';save.disabled=false;}}
+      });
+      status.textContent='راجع نوع الدوام لكل يوم ثم اعتمد الخطة.';
+      content.append(form,preview,save);
+    }catch(error){if(current())status.textContent='تعذّر تحميل الأسبوع القادم.';}
+  }
+  root.ReadinessTools={quality,nextWeek};
 })(window);
