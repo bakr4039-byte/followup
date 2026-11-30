@@ -255,7 +255,7 @@ function homeView(){
 }
 function formView(){
   const rows=records.map(r=>'<tr><td>'+esc(recordLabel(r))+'</td><td>'+esc(r.updatedAt&&r.updatedAt.toDate?hijri(r.updatedAt.toDate().toISOString().slice(0,10)):'')+'</td><td>'+(r.rows||[]).length+'</td><td><span class="fm-state fm-'+esc(r.status)+'">'+(r.status==='final'?'معتمد':'مسودة')+'</span></td><td><button type="button" data-fm-record="'+esc(r.id)+'">فتح</button></td></tr>').join('');
-  return '<button type="button" class="fm-back" data-fm-home>→ كل النماذج</button><div class="fm-bar"><div><h3>'+esc(form.title)+'</h3><small>رمز النموذج: '+esc(form.code)+'</small></div><button type="button" class="fm-primary" data-fm-new>سجل جديد</button></div>'+
+  return '<button type="button" class="fm-back" data-fm-home>→ كل النماذج</button><div class="fm-bar"><div><h3>'+esc(form.title)+'</h3><small>رمز النموذج: '+esc(form.code)+'</small></div>'+(managerMode()?'<button type="button" class="fm-primary" data-fm-new>سجل جديد</button>':'')+'</div>'+
     (rows?'<div class="fm-grid"><table><thead><tr><th>السجل</th><th>آخر تحديث</th><th>الصفوف</th><th>الحالة</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="fm-hint">لا توجد سجلات لهذا النموذج بعد.</p>');
 }
 const recordLabel=r=>{const h=r.header||{};return [h.year,h.term&&('الفصل '+h.term),h.person,h.student,h.subject,h.field,h.date&&hijri(h.date),h.from&&('من '+hijri(h.from))].filter(Boolean).join(' · ')||'سجل';};
@@ -268,7 +268,7 @@ function input(col,value,name,locked){
   return '<input type="'+type+'" name="'+name+'" value="'+esc(v)+'" maxlength="300"'+dis+'>';
 }
 function recordView(){
-  const f=form,r=record,locked=r.status==='final';
+  const f=form,r=record,locked=r.status==='final'||!managerMode();
   const header=(f.header||[]).map(c=>'<label>'+esc(c.label)+input(c,r.header[c.key],'h:'+c.key,locked)+'</label>').join('');
   const sections=f.sections.map(s=>{
     const rows=r.rows.map((row,i)=>({row,i})).filter(x=>x.row.s===s.key);
@@ -277,7 +277,7 @@ function recordView(){
       rows.map((x,n)=>'<tr><td>'+(n+1)+'</td>'+cols.map(c=>'<td>'+input(c,x.row[c.key],'r:'+x.i+':'+c.key,locked)+'</td>').join('')+(locked?'':'<td><button type="button" data-fm-del="'+x.i+'" aria-label="حذف الصف">✕</button></td>')+'</tr>').join('')+
       '</tbody></table></div>'+(locked?'':'<button type="button" data-fm-add="'+esc(s.key)+'">+ إضافة صف</button>')+'</section>';
   }).join('');
-  return '<button type="button" class="fm-back" data-fm-back>→ سجلات النموذج</button><div class="fm-bar"><div><h3>'+esc(f.title)+'</h3><small>رمز النموذج: '+esc(f.code)+(locked?' · معتمد ولا يُعدَّل':'')+'</small></div></div>'+
+  return '<button type="button" class="fm-back" data-fm-back>→ سجلات النموذج</button><div class="fm-bar"><div><h3>'+esc(f.title)+'</h3><small>رمز النموذج: '+esc(f.code)+(r.status==='final'?' · معتمد':locked?' · عرض فقط':'')+'</small></div></div>'+
     '<form id="fmForm" class="fm-form">'+(header?'<div class="fm-fields">'+header+'</div>':'')+(f.statement?'<p class="fm-statement">'+esc(f.statement)+'</p>':'')+sections+'</form>'+
     '<div class="fm-actions">'+(locked?'':'<button type="button" class="fm-primary" data-fm-save>حفظ</button><button type="button" data-fm-final>اعتماد وإغلاق</button>')+'<button type="button" data-fm-print>طباعة / PDF</button></div>';
 }
@@ -299,13 +299,14 @@ async function openForm(code){
   }catch(err){status(message(err));}
 }
 function newRecord(){
+  if(!managerMode())return;
   const header={};for(const c of form.header||[])header[c.key]=c.def==='year'?hijriYear():'';
   record={id:'',revision:0,status:'draft',header,rows:[]};
   for(const s of form.sections){if(s.preset)for(const p of s.preset)record.rows.push(Object.assign({s:s.key},p));else record.rows.push({s:s.key});}
   view='record';paint();
 }
 async function save(final){
-  if(busy||!record)return;
+  if(!managerMode()||busy||!record)return;
   collect();
   const rows=record.rows.filter(row=>Object.keys(row).some(k=>k!=='s'&&row[k]));
   if(rows.length>300){status('الحد الأقصى 300 صف في السجل الواحد. ابدأ سجلًا جديدًا.');return;}
