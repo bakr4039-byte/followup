@@ -52,6 +52,7 @@ async function deliver(event, uid) {
   const active = new Map();
   let batch = [];
   let failures = 0;
+  let expired = 0;
   const accepted = new Set();
 
   async function send(device) {
@@ -70,6 +71,7 @@ async function deliver(event, uid) {
       accepted.add(owner);
     } catch (error) {
       if (error.statusCode === 404 || error.statusCode === 410) {
+        expired++;
         await device.ref.delete({lastUpdateTime: device.updateTime}).catch(() => {});
       } else {
         failures += 1;
@@ -91,6 +93,14 @@ async function deliver(event, uid) {
     {acceptedAt: FieldValue.serverTimestamp()}).catch(()=>{receiptFailures++;}));
   await receipts.close();
   await Promise.all(pending);
+  if(failures||expired||receiptFailures){
+    const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const channel=uid?'personal':'broadcast';
+    await db.doc('config/ops-push-failure-'+day+'-'+channel).set({
+      channel,at:FieldValue.serverTimestamp(),failed:FieldValue.increment(failures),
+      expired:FieldValue.increment(expired),receipts:FieldValue.increment(receiptFailures)
+    },{merge:true}).catch(error=>console.warn('Unable to record push health',error.code));
+  }
   if(receiptFailures)console.warn('Staff push receipt writes failed', {count: receiptFailures});
   if (failures) console.warn('Staff push deliveries failed', {count: failures});
 }
@@ -134,30 +144,39 @@ async function escalateUnconfirmedAssignments(now){
 exports.dispatchScheduledStaffNotifications = onSchedule({
   region: 'europe-west1', schedule: 'every 1 minutes', timeZone: 'Asia/Riyadh'
 }, async () => {
-  const readiness = db.doc('config/scheduled-staff-notifications');
-  if ((await readiness.get()).get('enabled') !== true) await readiness.set({enabled:true});
-  const now = Timestamp.now();
-  const queue = await db.collection('scheduledStaffNotifications')
-    .where('dueAt', '<=', now).orderBy('dueAt').limit(100).get();
-  for (const job of queue.docs) {
-    await db.runTransaction(async transaction => {
-      const current = await transaction.get(job.ref);
-      if (!current.exists || current.get('dueAt').toMillis() > now.toMillis()) return;
-      const {title, body, sender, recipient} = current.data();
-      const senderAccess = await transaction.get(db.doc('staffAccess/' + sender));
-      const senderProfile = await transaction.get(db.doc('employeeProfiles/' + sender));
-      if (senderAccess.get('active') === true && senderAccess.get('role') === -1 &&
-          senderProfile.get('loginDisabled') !== true && (!recipient || await activeRecipient(recipient))) {
-        const path = recipient ? 'staffInbox/' + recipient + '/messages' : 'staffNotifications';
-        transaction.create(db.doc(path + '/scheduled-' + current.id),
-          {title, body, sender, sentAt:FieldValue.serverTimestamp()});
-      }
-      transaction.delete(job.ref);
-    });
+  const health=db.doc('config/ops-health-scheduler');
+  try{
+    const readiness = db.doc('config/scheduled-staff-notifications');
+    if ((await readiness.get()).get('enabled') !== true) await readiness.set({enabled:true});
+    const now = Timestamp.now();
+    const queue = await db.collection('scheduledStaffNotifications')
+      .where('dueAt', '<=', now).orderBy('dueAt').limit(100).get();
+    for (const job of queue.docs) {
+      await db.runTransaction(async transaction => {
+        const current = await transaction.get(job.ref);
+        if (!current.exists || current.get('dueAt').toMillis() > now.toMillis()) return;
+        const {title, body, sender, recipient} = current.data();
+        const senderAccess = await transaction.get(db.doc('staffAccess/' + sender));
+        const senderProfile = await transaction.get(db.doc('employeeProfiles/' + sender));
+        if (senderAccess.get('active') === true && senderAccess.get('role') === -1 &&
+            senderProfile.get('loginDisabled') !== true && (!recipient || await activeRecipient(recipient))) {
+          const path = recipient ? 'staffInbox/' + recipient + '/messages' : 'staffNotifications';
+          transaction.create(db.doc(path + '/scheduled-' + current.id),
+            {title, body, sender, sentAt:FieldValue.serverTimestamp()});
+        }
+        transaction.delete(job.ref);
+      });
+    }
+    const escalationService=db.doc('config/assignmentEscalationService');
+    if((await escalationService.get()).get('enabled')!==true)await escalationService.set({enabled:true});
+    await escalateUnconfirmedAssignments(now);
+    await health.set({lastSuccess:FieldValue.serverTimestamp()},{merge:true});
+  }catch(error){
+    const code=String(error.code||'unknown').replace(/[^a-z0-9/-]/gi,'').slice(0,60)||'unknown';
+    await health.set({lastFailure:FieldValue.serverTimestamp(),failureCode:code},{merge:true})
+      .catch(loggingError=>console.warn('Unable to record scheduler health',loggingError.code));
+    throw error;
   }
-  const escalationService=db.doc('config/assignmentEscalationService');
-  if((await escalationService.get()).get('enabled')!==true)await escalationService.set({enabled:true});
-  await escalateUnconfirmedAssignments(now).catch(error=>console.warn('Assignment escalation failed',error.code||error.message));
 });
 
 
