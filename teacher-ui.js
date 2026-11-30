@@ -48,6 +48,9 @@ function lessonLink(id){
  }catch(error){return '<p class="muted">لا يوجد رابط منشور لهذه الحصة.</p>'}
 }
 function render(){paintTeacherMode();if(!teacherModesReady)return;
+const actual=riyadhDate(), today=weekDays(CUR_WEEK).findIndex(day=>day.g===actual);
+const context=$('teacherTodayContext');
+if(context){const mode=today>=0?WeekModes.dayMode(teacherModes,CUR_WEEK,today):'holiday';context.textContent=actual+' · '+({remote:'عن بُعد',onsite:'حضوري',holiday:'إجازة'}[mode])+(WEEK!==CUR_WEEK?' · تعرض جدول أسبوع آخر':'');}
 const remote=remoteFilterEnabled(),status=$('statusFilter');
 status.disabled=!remote;($('teacherStatusFilterLabel')||status).hidden=!remote;
 document.querySelectorAll('#account .metrics,#account #downloadPdf').forEach(el=>el.hidden=!remote);
