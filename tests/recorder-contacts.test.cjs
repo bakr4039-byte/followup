@@ -1,2 +1,24 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
-test('recorder subscribes to the manager contact map only after profile validation and detaches on logout',async()=>{const els=new Map(),events=[],reads=[];const el=id=>{if(!els.has(id))els.set(id,{value:'',hidden:false,textContent:'',disabled:false});return els.get(id)};let authChange,contacts,removed=0;const state={phones:{}},auth={onAuthStateChanged:cb=>authChange=cb,signOut:async()=>{}},db={doc:path=>{reads.push(path);return {get:async()=>({exists:true,data:()=>({active:true})}),onSnapshot:cb=>{contacts=cb;return()=>removed++}}}};const firebase={initializeApp:()=>({}),auth:()=>auth,firestore:()=>db};const context={window:{__FUACC:{state},FIREBASE_CONFIG:{}},document:{getElementById:el,dispatchEvent:e=>events.push(e)},CustomEvent:class{constructor(type,data){this.type=type;this.detail=data.detail}},FollowupAppCheck:{activate(){}},firebase,location:{replace(){}},console};vm.runInNewContext(fs.readFileSync('accountability-recorder.js','utf8'),context);assert.equal(reads.length,0);await authChange({uid:'sample'});assert.deepEqual(reads,['accountabilityRecorders/sample','config/phones']);contacts({exists:true,data:()=>({phones:{'معلم اختباري':'0500000001'}})});assert.equal(state.phones['معلم اختباري'],'0500000001');assert.equal(events[0].type,'accountability-contacts-ready');await authChange(null);assert.equal(removed,1);assert.equal(Object.keys(state.phones).length,0);contacts({exists:true,data:()=>({phones:{'متأخر':'0500000002'}})});assert.equal(Object.keys(state.phones).length,0,'late snapshots from a logged-out session must not reappear')});
+
+test('legacy recorder accounts see the manager-only notice without fetching staff contacts',async()=>{
+  const elements=new Map(),reads=[],notices=[];
+  let authChange,loggedOut=false;
+  const getElementById=id=>{
+    if(!elements.has(id))elements.set(id,{after:(...nodes)=>notices.push(...nodes)});
+    return elements.get(id);
+  };
+  const auth={onAuthStateChanged:callback=>authChange=callback,signOut:()=>{loggedOut=true;}};
+  const db={doc:path=>{
+    reads.push(path);
+    return {get:async()=>({exists:true,data:()=>({active:true})})};
+  }};
+  const firebase={initializeApp:()=>({}),auth:()=>auth,firestore:()=>db};
+  const context={window:{FIREBASE_CONFIG:{}},document:{getElementById,createElement:()=>({})},FollowupAppCheck:{activate(){}},firebase};
+  vm.runInNewContext(fs.readFileSync('accountability-recorder.js','utf8'),context);
+  await authChange({uid:'sample'});
+  assert.deepEqual(reads,['accountabilityRecorders/sample']);
+  assert.equal(getElementById('recLogin').hidden,true);
+  assert.match(notices[0].textContent,/مدير المنصة/);
+  notices[1].onclick();
+  assert.equal(loggedOut,true);
+});
