@@ -12,14 +12,25 @@ function norm(n){return String(n||'').normalize('NFKC').replace(/[ً-ٰٟـ]/g,'
 function remoteSessions(S){return (S||[]).map(s=>({id:s.id,type:'remote',day:s.day,period:s.slot+1,classIds:[s.cls],subject:s.subj,teacher:s.teacher}))}
 function onsiteSessions(data){return ((data&&data.lessons)||[]).map(l=>({id:l.classId+'-d'+l.day+'-p'+l.period,type:'onsite',day:l.day,period:l.period,classIds:[l.classId],subject:l.subject,teacher:l.scheduleName||l.teacher}))}
 function classLabel(type,id,data){if(type==='remote')return REMOTE_CLASSES[id]||id;const c=data&&data.classes&&data.classes.find(x=>x.id===id);return c&&GRADES[c.grade]?GRADES[c.grade]+' · شعبة '+c.section:(c&&c.label)||id}
-const ORDER={missing:0,near:1,inactive:2,linked:3};
+const ORDER={missing:0,duplicate:1,near:2,inactive:3,linked:4};
 function teacherLinks(sessions,profiles){
   const names=new Map();
   for(const s of sessions){if(!s.teacher)continue;const r=names.get(s.teacher)||{name:s.teacher,remote:0,onsite:0};r[s.type]++;names.set(s.teacher,r)}
   const exact=new Map(),loose=new Map();
-  for(const p of profiles||[]){if(!p.scheduleName)continue;exact.set(p.scheduleName,p);loose.set(norm(p.scheduleName),p)}
-  return [...names.values()].map(r=>{const p=exact.get(r.name),q=p?null:loose.get(norm(r.name));
-    return {...r,status:p?(p.active===false?'inactive':'linked'):q?'near':'missing',account:p?p.scheduleName:q?q.scheduleName:''}})
+  for(const profile of profiles||[]){
+    if(!profile.scheduleName)continue;
+    for(const [index,key] of [[exact,profile.scheduleName],[loose,norm(profile.scheduleName)]]) {
+      if(!index.has(key))index.set(key,[]);
+      index.get(key).push(profile);
+    }
+  }
+  return [...names.values()].map(row=>{
+    const matches=exact.get(row.name)||[];
+    const active=matches.filter(profile=>profile.active!==false&&profile.loginDisabled!==true);
+    const similar=loose.get(norm(row.name))||[];
+    const status=active.length>1?'duplicate':active.length===1?'linked':matches.length?'inactive':similar.length>1?'duplicate':similar.length?'near':'missing';
+    return {...row,status,account:(active.length?active:similar).map(profile=>profile.name||profile.scheduleName).join('، ')};
+  })
     .sort((a,b)=>ORDER[a.status]-ORDER[b.status]||a.name.localeCompare(b.name,'ar'));
 }
 const REMOTE_TIMES=[['7:00','7:40'],['7:40','8:20'],['8:20','9:00'],['9:15','9:55'],['9:55','10:35'],['10:35','11:15'],['11:15','11:55']];
@@ -45,6 +56,12 @@ if(!root.document||!root.__FUACC)return;
 const F=root.__FUACC,$=id=>document.getElementById(id);
 let section=null,btn=null,tab='remote',classSel='',teacherSel='',onsite=null,profiles=null,loading=false,error='',queued=false;
 function isAdmin(){return !!(F.state&&F.state.role===-1&&root.firebase&&firebase.auth().currentUser)}
+api.openLinkAudit=()=>{
+  if(!isAdmin()||!ensure())return;
+  tab='links';
+  btn.click();
+  load(false);
+};
 function ensure(){
   const ws=$('schoolWorkspace'),links=document.querySelector('#schoolGroup-day .school-nav-links');
   if(!ws||!links)return false;
@@ -92,7 +109,7 @@ function render(){
   if(tab==='links'){
     if(!profiles){html+='<p class="tt-note">'+(loading?'جارٍ تحميل حسابات المعلمين…':'اضغط «تحديث» لتحميل الحسابات.')+'</p>';box.innerHTML=html;return}
     const rows=teacherLinks(remote.concat(ons),profiles),linked=rows.filter(r=>r.status==='linked').length;
-    const label={linked:'مرتبط',near:'اسم مشابه — يحتاج توحيد',missing:'لا يوجد حساب',inactive:'الحساب موقوف'};
+    const label={linked:'مرتبط',near:'اسم مشابه — يحتاج توحيد',missing:'لا يوجد حساب',inactive:'الحساب موقوف',duplicate:'أكثر من حساب مطابق'};
     html+='<p class="tt-sum">'+linked+' من '+rows.length+' معلمًا مرتبط بحسابه. الربط يكون بتطابق الاسم في الجدول مع اسم الحساب حرفيًا، وبدونه لا يرى المعلم حصصه ولا تصله تنبيهاتها.</p><div class="tt-actions-row"><button type="button" data-reload>تحديث</button></div>'+
       '<div class="tt-wrap"><table class="tt-grid tt-links"><thead><tr><th>الاسم في الجدول</th><th>حصص عن بُعد</th><th>حصص حضورية</th><th>الحالة</th><th>اسم الحساب</th></tr></thead><tbody>'+
       rows.map(r=>'<tr><th>'+esc(r.name)+'</th><td>'+r.remote+'</td><td>'+r.onsite+'</td><td><span class="tt-badge '+r.status+'">'+label[r.status]+'</span></td><td>'+esc(r.account||'—')+'</td></tr>').join('')+'</tbody></table></div>';
