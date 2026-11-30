@@ -123,6 +123,12 @@ service cloud.firestore {
     allow list: if request.query.limit <= 40 && receivesStaffNotifications();
     allow create: if validStaffNotification();
   }
+  match /staffNotifications/{messageId}/pushDelivery/{uid} {
+    allow read: if admin();
+  }
+  match /staffInbox/{uid}/messages/{messageId}/pushDelivery/{recipient} {
+    allow read: if admin();
+  }
   match /staffNotifications/{messageId}/receipts/{uid} {
     function ownsBroadcastReceipt() { return receivesStaffNotifications() && request.auth.uid == uid; }
     allow get: if admin() || ownsBroadcastReceipt();

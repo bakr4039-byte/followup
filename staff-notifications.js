@@ -301,7 +301,7 @@
         rows.push({entry,message});
         report.append(entry);
         if (manager) {
-          entry.append(body,action('تقرير الاطلاع',() => receiptReport(message)));
+          entry.append(body,action('تقرير التسليم والاطلاع',() => receiptReport(message)));
           continue;
         }
         const readStatus = document.createElement('p');
@@ -408,16 +408,18 @@
   async function receiptReport(message) {
     const owner = auth.currentUser?.uid;
     if (!owner || send.hidden) return;
-    show('متابعة الاطلاع على الإشعار');
+    show('متابعة تسليم الإشعار والاطلاع');
     const status = document.createElement('p');
     status.textContent = 'جارٍ تحميل حالة الاطلاع…';
     status.setAttribute('role','status');
     content.append(status);
     try {
       let rows, acceptance;
+      const delivery=await message.ref.collection('pushDelivery').get({source:'server'}).catch(()=>null);
+      const accepted=new Set(delivery?.docs.map(doc=>doc.id)||[]);
       if (message.personal) {
         const receipt = await receiptFor(message.ref,'',true).get({source:'server'});
-        rows = [[message.recipient,receipt.data()?.openedAt]];
+        rows = [[message.recipient,receipt.data()?.openedAt,message.ref.parent.parent.id]];
         if (assignmentKind(message.ref)) acceptance=await message.ref.collection('receipts').doc('accepted').get({source:'server'});
       } else {
         const accounts = document.createElement('select');
@@ -425,9 +427,10 @@
           message.ref.collection('receipts').get({source:'server'}),loadRecipients(accounts)
         ]);
         const opened = new Map(receipts.docs.map(doc=>[doc.id,doc.data().openedAt]));
-        rows = [...accounts.options].map(option => [option.text,opened.get(option.value)]);
+        rows = [...accounts.options].map(option => [option.text,opened.get(option.value),option.value]);
         const active = new Set([...accounts.options].map(option=>option.value));
-        for (const [uid,date] of opened) if (!active.has(uid)) rows.push(['حساب خارج القائمة النشطة',date]);
+        for (const [uid,date] of opened) if (!active.has(uid)) rows.push(['حساب خارج القائمة النشطة',date,uid]);
+        for(const uid of accepted)if(!active.has(uid)&&!opened.has(uid))rows.push(['حساب خارج القائمة النشطة',null,uid]);
       }
       if (!dialog.open || !status.isConnected || auth.currentUser?.uid !== owner) return;
       status.textContent = rows.filter(([,date])=>date).length+' تم الاطلاع · '+rows.filter(([,date])=>!date).length+' دون تسجيل اطلاع';
@@ -436,13 +439,13 @@
       report.append(title,status.cloneNode(true));
       if (!message.personal) report.append(document.createTextNode('يعرض التقرير الحسابات النشطة الآن وإيصالات الاطلاع المسجّلة.'));
       const table = document.createElement('table'), header = table.createTHead().insertRow();
-      for (const label of ['المستلم','حالة الاطلاع','الوقت بتوقيت الرياض']) {
+      for (const label of ['المستلم','حفظ الرسالة','قبول مزوّد الإشعار','حالة الاطلاع','الوقت بتوقيت الرياض']) {
         const th=document.createElement('th');th.scope='col';th.textContent=label;header.append(th);
       }
       const body = table.createTBody();
-      for (const [name,date] of rows) {
+      for (const [name,date,uid] of rows) {
         const row=body.insertRow();
-        for (const value of [name,date?'تم الاطلاع':'لم يُسجّل اطلاع',date?dateFormat.format(date.toDate()):'—']) row.insertCell().textContent=value;
+        for (const value of [name,message.personal?'محفوظ في الصندوق':'محفوظ كإشعار عام',accepted.has(uid)?'قُبل طلب الإرسال':delivery?'لا يوجد قبول مسجّل':'تعذّر التحقق',date?'تم الاطلاع':'لم يُسجّل اطلاع',date?dateFormat.format(date.toDate()):'—']) row.insertCell().textContent=value;
       }
       report.append(table);
       if(acceptance) {
@@ -469,14 +472,14 @@
           }catch(error){status.textContent='تعذّر إرسال التذكير.';button.disabled=false;}
         }));
       }
-      content.append(report,action('طباعة تقرير الاطلاع',()=>printHistory(report)),action('العودة للتقرير',()=>history(true)));
+      content.append(report,action('طباعة تقرير التسليم والاطلاع',()=>printHistory(report)),action('العودة للتقرير',()=>history(true)));
     } catch(error) {
       if (status.isConnected) status.textContent='تعذّر تحميل حالة الاطلاع.';
     }
   }
 
   const overdueButton=send&&action('تأكيدات التكليف المتأخرة',overdueConfirmations);
-  if(overdueButton){overdueButton.hidden=true;overdueButton.className=send.className;send.after(overdueButton);}
+  if(overdueButton){overdueButton.id='staffOverdueConfirmations';overdueButton.hidden=true;overdueButton.className=send.className;send.after(overdueButton);}
   const reportButton = send && action('تقرير الإشعارات المرسلة', () => history(true));
   if (reportButton) {
     reportButton.className = send.className;

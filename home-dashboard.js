@@ -52,6 +52,8 @@ function ensure(){
       if(key==='report')F?.openOverdueReport?.();
       if(key==='quality')root.ReadinessTools?.quality();
       if(key==='prepare')root.ReadinessTools?.nextWeek();
+      if(key==='weekly')root.ReadinessTools?.weekly();
+      if(key==='confirmations')document.getElementById('staffOverdueConfirmations')?.click();
       return;
     }
     const operation=e.target.closest('[data-operation]');
@@ -101,7 +103,7 @@ function readinessHTML(){
   const day=root.__FUACC?.todayReadiness?.();
   const btn=(key,title,id='')=>'<button type="button" data-ready-action="'+key+'"'+(id?' data-lesson="'+esc(id)+'"':'')+'>'+esc(title)+'</button>';
   const row=(label,action='')=>'<li><span>'+esc(label)+'</span>'+action+'</li>';
-  if(!day)return '<section class="hd-block"><h3>جاهزية اليوم</h3><p>جارٍ تحميل نوع الدوام…</p></section>';
+  if(!day)return '<section class="hd-block"><h3>يحتاج إجراء اليوم</h3><p>جارٍ تحميل نوع الدوام…</p></section>';
   const modes={onsite:'حضوري',remote:'عن بُعد',holiday:'إجازة'};
   let entries='';
   if(day.mode==='holiday')entries=row('لا توجد حصص أو متطلبات رصد اليوم.');
@@ -120,7 +122,7 @@ function readinessHTML(){
     entries+=row(day.overdue==null?'جارٍ التحقق من الرصد':'حصص اليوم المنتهية بلا رصد: '+day.overdue,
       day.overdue?btn('report','عرض سجل الحصص'):'');
   }
-  return '<section class="hd-block" aria-label="جاهزية اليوم"><h3>جاهزية اليوم · '+esc(day.title)+' · '+esc(root.__FUACC?.dayContext?.()?.date||'')+' · '+modes[day.mode]+'</h3><ul class="hd-todo">'+entries+'</ul>'+btn('prepare','تجهيز الأسبوع القادم')+'</section>';
+  return '<section class="hd-block" aria-label="يحتاج إجراء اليوم"><h3>يحتاج إجراء اليوم · '+esc(day.title)+' · '+esc(root.__FUACC?.dayContext?.()?.date||'')+' · '+modes[day.mode]+'</h3><ul class="hd-todo">'+entries+row('التكليفات التي تجاوزت مهلة التأكيد',btn('confirmations','عرض التأكيدات المتأخرة'))+'</ul>'+btn('prepare','تجهيز الأسبوع القادم')+btn('weekly','ملخص حصص الانتظار للأسبوع')+'</section>';
 }
 function paint(){
   queued=false;const h=ensure();if(!h)return;
@@ -552,6 +554,7 @@ setInterval(schedule,60000);schedule();
         status.textContent='الغياب: '+([...absent].join('، ')||'لا يوجد')+' | '+(changes.map(row=>
           row.subject+' · '+row.classLabel+' · '+(root.SchoolTimetable?.periodTime('onsite',row.period,row.classId)||'الحصة '+row.period)+' · '+(plan.assignments[row.id]||'بلا بديل')+' ← '+(assignments[row.id]||'بلا بديل')
         ).join(' | ')||'لا توجد تغييرات في إسناد الحصص.');
+        if(changes.length)status.textContent+=' | سيُشعَر البدلاء السابقون والجدد عند مطابقة حساباتهم.';
         save.textContent='اعتماد الغياب والإسناد';
         return;
       }
@@ -641,16 +644,68 @@ setInterval(schedule,60000);schedule();
         if(modes.includes('remote'))preview.append(document.createTextNode(' — راجع روابط أيام عن بُعد قبل بدء الدوام.'));
         if(modes.includes('onsite'))preview.append(document.createTextNode(' — راجع الجدول والمناوبات للأيام الحضورية.'));
       };
-      form.onchange=paint;paint();
+      const checks=node('section');
+      let checkedModes='', checking=false;
+      async function check(){
+        const modes=selection(), revision=modes.join();
+        checks.replaceChildren(node('p','جارٍ فحص خطة التعليم عن بُعد…'));
+        checking=true;
+        try{
+          const result=await F.checkRemoteReadiness(plan.week,modes.flatMap((mode,index)=>mode==='remote'?[index]:[]));
+          if(!current()||selection().join()!==revision)return false;
+          checks.replaceChildren();
+          for(const day of result){
+            checks.append(node('h3',day.date));
+            const list=node('ul');
+            for(const issue of day.issues.length?day.issues:['لا توجد ملاحظات'])list.append(node('li',issue));
+            checks.append(list);
+          }
+          checkedModes=revision;
+          return true;
+        }catch(error){
+          if(current())checks.replaceChildren(node('p','تعذّر فحص الجاهزية. أعد المحاولة.'));
+          return false;
+        }finally{checking=false;}
+      }
+      const checkButton=action('فحص جاهزية أيام التعليم عن بُعد',async()=>{
+        if(!selection().includes('remote')){checks.replaceChildren(node('p','لا توجد أيام عن بُعد في الخطة.'));return;}
+        if(!checking)await check();
+      });
+      form.onchange=()=>{checkedModes='';checks.replaceChildren();paint();};paint();
       const save=action('اعتماد خطة الأسبوع',async()=>{
-        if(!current())return;
+        if(!current()||checking)return;
+        if(selection().includes('remote')&&checkedModes!==selection().join()){
+          if(await check())status.textContent='راجع نتائج الفحص ثم اضغط اعتماد الخطة مرة أخرى.';
+          return;
+        }
         save.disabled=true;
         try{await F.saveNextWeekPlan(plan,selection());if(current())status.textContent='تم حفظ خطة الأسبوع القادم.';}
         catch(error){if(current()){status.textContent=error.message||'تعذّر الحفظ';save.disabled=false;}}
       });
       status.textContent='راجع نوع الدوام لكل يوم ثم اعتمد الخطة.';
-      content.append(form,preview,save);
+      content.append(form,preview,checkButton,checks,save);
     }catch(error){if(current())status.textContent='تعذّر تحميل الأسبوع القادم.';}
   }
-  root.ReadinessTools={quality,nextWeek};
+  async function weekly(){
+    const current=open('ملخص حصص الانتظار للأسبوع المعروض');
+    if(!current)return;
+    const status=node('p','جارٍ تحميل الإسنادات…');status.setAttribute('role','status');content.append(status);
+    try{
+      const {week,rows}=await F.weeklyCoverage();
+      if(!current())return;
+      status.textContent='الأسبوع الذي يبدأ '+week+' · '+(rows.length?'الإسنادات المحفوظة':'لا توجد حصص انتظار مسندة');
+      if(!rows.length)return;
+      const table=node('table'), header=table.createTHead().insertRow();
+      for(const title of ['المعلم','حضوري','عن بُعد','المجموع']){
+        const cell=node('th',title);cell.scope='col';header.append(cell);
+      }
+      const body=table.createTBody();
+      for(const row of rows){
+        const tr=body.insertRow();
+        for(const value of [row.name,row.onsite,row.remote,row.onsite+row.remote])tr.insertCell().textContent=value;
+      }
+      content.append(table);
+    }catch(error){if(current())status.textContent=error.message||'تعذّر تحميل الإسنادات.';}
+  }
+  root.ReadinessTools={quality,nextWeek,weekly};
 })(window);
