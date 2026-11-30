@@ -3,7 +3,7 @@
 const {createHash} = require('node:crypto');
 const {initializeApp} = require('firebase-admin/app');
 const {getFirestore, FieldValue, Timestamp} = require('firebase-admin/firestore');
-const {onDocumentCreated} = require('firebase-functions/v2/firestore');
+const {onDocumentCreated, onDocumentWritten} = require('firebase-functions/v2/firestore');
 const {onSchedule} = require('firebase-functions/v2/scheduler');
 const {defineJsonSecret} = require('firebase-functions/params');
 const webPush = require('web-push');
@@ -39,7 +39,16 @@ async function deliver(event, uid) {
   if (uid) subscriptions = subscriptions.where('uid', '==', uid);
   const keys = vapid.value();
   const tag = createHash('sha256').update(event.data.ref.path).digest('hex').slice(0, 24);
-  const payload = JSON.stringify({tag});
+  const route = uid && /^request-(accountability|signature|assignment)-([A-Za-z0-9_-]{1,128})$/.exec(event.data.id);
+  let target;
+  if (route) {
+    const profiles = await db.getAll(...['staffAccess','employeeProfiles','teacherProfiles'].map(path=>db.doc(path+'/'+uid)));
+    const [staff,employee,teacher]=profiles.map(profile=>profile.data());
+    const page=route[1]==='signature' && staff?.active===true && staff.role>=-1 && staff.role<=7 ? 'index.html' :
+      employee?.active===true ? 'employee.html' : teacher?.active===true ? 'teacher.html' : '';
+    if(page)target=page+'#'+event.data.id;
+  }
+  const payload = JSON.stringify(target ? {tag,target} : {tag});
   const active = new Map();
   let batch = [];
   let failures = 0;
@@ -107,4 +116,77 @@ exports.dispatchScheduledStaffNotifications = onSchedule({
       transaction.delete(job.ref);
     });
   }
+});
+
+
+const requestOptions = document => ({region:'europe-west1',document});
+const safeId = value => typeof value==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+const activeIds = async (collection, key, value) => {
+  if(typeof value!=='string'||!value)return [];
+  const query=await db.collection(collection).where(key,'==',value).get();
+  return query.docs.filter(doc=>doc.get('active')===true&&doc.get('loginDisabled')!==true).map(doc=>doc.id);
+};
+async function queueRequestNotice(kind, document, candidates) {
+  if(!safeId(document.id))return;
+  const messageId='request-'+kind+'-'+document.id;
+  for (const uid of new Set(candidates.filter(safeId))) {
+    if(!await activeRecipient(uid))continue;
+    const ref=db.doc('staffInbox/'+uid+'/messages/'+messageId);
+    await db.runTransaction(async tx=>{
+      const present=await tx.get(ref);
+      const current=await tx.get(document.ref);
+      if(present.exists||!current.exists)return;
+      const data=current.data();
+      if(kind==='accountability'&&(data.status!=='sent'||data.archivedAt||data.teacher!==document.get('teacher')))return;
+      if(kind!=='accountability'&&data.status!=='open')return;
+      tx.create(ref,{
+        title:kind==='accountability'?'طلب رد على مساءلة':kind==='signature'?'طلب اطلاع أو توقيع':'طلب توقيع تكليف',
+        body:'لديك طلب يحتاج إجراء في منصة المتابعة. افتح الطلب من حسابك.',
+        sender:data.createdBy||'system',sentAt:FieldValue.serverTimestamp()
+      });
+    });
+  }
+}
+
+exports.notifyAccountabilityRequest=onDocumentWritten(requestOptions('accountability/{id}'),async event=>{
+  const before=event.data?.before,after=event.data?.after;
+  if(!after?.exists||after.get('status')!=='sent'||after.get('archivedAt')||
+      (before?.get('status')==='sent'&&before.get('teacher')===after.get('teacher')))return;
+  const name=after.get('teacher');
+  const matches=(await Promise.all([activeIds('teacherProfiles','scheduleName',name),activeIds('employeeProfiles','name',name)])).flat();
+  // Names are the existing authorization key for these records. Skip ambiguous matches.
+  if(new Set(matches).size===1)await queueRequestNotice('accountability',after,matches);
+});
+
+exports.notifyDocumentSignatureRequest=onDocumentWritten(requestOptions('signDocuments/{id}'),async event=>{
+  const before=event.data?.before,after=event.data?.after;
+  if(!after?.exists||after.get('status')!=='open'||before?.get('status')==='open')return;
+  const targets=after.get('targetKeys');
+  if(!Array.isArray(targets))return;
+  const candidates=[];
+  for(const key of targets){
+    if(typeof key!=='string')continue;
+    if(key.startsWith('s:')){
+      const role=Number(key.slice(2));
+      if(Number.isInteger(role)&&role>=-1&&role<=7){
+        const staff=await db.collection('staffAccess').where('role','==',role).get();
+        const eligible=staff.docs.filter(doc=>doc.get('active')===true);
+        if(eligible.length===1)candidates.push(eligible[0].id);
+      }
+    }else if(key.startsWith('e:')||key.startsWith('t:')){
+      const employee=key.startsWith('e:');
+      const matches=await activeIds(employee?'employeeProfiles':'teacherProfiles',employee?'name':'scheduleName',key.slice(2));
+      if(matches.length===1)candidates.push(matches[0]);
+    }
+  }
+  await queueRequestNotice('signature',after,candidates);
+});
+
+exports.notifyAssignmentSignatureRequest=onDocumentWritten(requestOptions('assignments/{id}'),async event=>{
+  const before=event.data?.before,after=event.data?.after;
+  if(!after?.exists||after.get('status')!=='open'||before?.get('status')==='open')return;
+  const targets=after.get('order');
+  if(!Array.isArray(targets))return;
+  const signed=new Set(after.get('signedUids')||targets.slice(0,after.get('signedCount')||0));
+  await queueRequestNotice('assignment',after,targets.filter(uid=>!signed.has(uid)));
 });
