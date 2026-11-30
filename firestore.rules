@@ -96,6 +96,14 @@ service cloud.firestore {
     allow list: if request.query.limit <= 40 && (admin() || receivesStaffNotifications() && request.auth.uid == uid);
     allow create: if validStaffNotification();
   }
+  match /staffInbox/{uid}/messages/{messageId}/receipts/{receiptId} {
+    function recipient() { return receivesStaffNotifications() && request.auth.uid == uid; }
+    allow get: if receiptId == 'opened' && (admin() || recipient());
+    allow create: if receiptId == 'opened' && recipient() &&
+      exists(/databases/$(database)/documents/staffInbox/$(uid)/messages/$(messageId)) &&
+      request.resource.data.keys().hasOnly(['openedAt']) &&
+      request.resource.data.openedAt == request.time;
+  }
   match /config/staffWebPush {
     allow get: if receivesStaffNotifications();
   }
@@ -586,5 +594,3 @@ service cloud.firestore {
   match /{document=**} { allow read,write: if false; }
  }
 }
-
-
