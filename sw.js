@@ -53,6 +53,6 @@ self.addEventListener('push', event => {
     lang: 'ar',
     dir: 'rtl',
     tag: payload.tag,
-    data: {url: 'login.html'}
+    data: {url: /^(?:index|employee|teacher)\.html#request-(?:accountability|signature|assignment)-[A-Za-z0-9_-]{1,128}$/.test(payload.target||'') ? payload.target : 'login.html'}
   }));
 });

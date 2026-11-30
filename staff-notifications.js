@@ -96,6 +96,9 @@
     body.textContent = message.body;
     content.append(body);
     if(personal)addAssignmentActions(content,ref);
+    if(personal&&/^request-(accountability|signature|assignment)-[A-Za-z0-9_-]{1,128}$/.test(ref?.id||'')){
+      content.append(action('فتح الطلب',()=>{dialog.close();root.location.hash=ref.id;}));
+    }
     const recording = /^record-(\d{4}-\d{2}-\d{2})-([a-z0-9-]+)$/.exec(ref?.id || '');
     if (recording) {
       const url = new URL('index.html',root.location.href);
@@ -260,7 +263,11 @@
         });
         open.hidden = message.read === true;
         entry.append(readStatus,body,open);
-        if(message.personal)addAssignmentActions(entry,message.ref);
+        if(message.personal){
+          addAssignmentActions(entry,message.ref);
+          if(/^request-(accountability|signature|assignment)-[A-Za-z0-9_-]{1,128}$/.test(message.ref.id))
+            entry.append(action('فتح الطلب',()=>{dialog.close();root.location.hash=message.ref.id;}));
+        }
       }
       const tableDate = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'});
       function filtered() {
