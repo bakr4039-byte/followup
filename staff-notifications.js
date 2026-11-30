@@ -62,10 +62,15 @@
       }
     });
     button.disabled=true;
+    const targetKey=/^assignment-(?:duty|coverage)-([A-Za-z0-9_-]{1,100})~/.exec(ref.id)?.[1];
     const link=document.createElement('a');
     link.href=kind==='duty'?'#myDutyPanel':'#lessons';
-    link.textContent=kind==='duty'?'فتح المناوبات':'فتح الجدول';
+    link.textContent=targetKey?'فتح التكليف':kind==='duty'?'فتح المناوبات':'فتح الجدول';
     link.onclick=event=>{
+      if(targetKey){
+        const openExact=kind==='duty'?root.WrittenDuties?.openAssignment:root.openCoverageAssignment;
+        if(openExact?.(targetKey)){event.preventDefault();dialog.close();return;}
+      }
       const key=kind==='duty'?'duty':'schedule';
       const destination=document.querySelector('[data-workspace-key="'+key+'"]:not([hidden])')||
         document.getElementById(kind==='duty'?'myDutyPanel':'lessons');
@@ -727,7 +732,7 @@
         const inbox=store.collection('staffInbox/'+matches[0][0]+'/messages');
         const kind=notice.title.startsWith('إسناد')?(notice.title.includes('مناوبة')?'duty':'coverage'):'';
         const id=inbox.doc().id;
-        return [{ref:inbox.doc(kind?'assignment-'+kind+'-'+id:id),
+        return [{ref:inbox.doc(kind?'assignment-'+kind+'-'+(notice.target?notice.target+'~':'')+id:id),
           data:{title:notice.title,body:notice.body.slice(0,1000),sender:user,sentAt:firebase.firestore.FieldValue.serverTimestamp()}}];
       });
     },

@@ -1488,7 +1488,7 @@ window.__FUACC.saveOnsiteCoverage = async (plan,absent,assignments) => {
    if(name===old)return [];
    return [
      ...(old?[{name:old,title:'إلغاء حصة انتظار حضورية',body:'أُلغي إسناد الحصة إليك. '+summary}]:[]),
-     ...(name?[{name,title:'إسناد حصة انتظار حضورية',body:'أُسندت إليك الحصة. '+summary}]:[])
+     ...(name?[{name,target:plan.week+'_'+row.id,title:'إسناد حصة انتظار حضورية',body:'أُسندت إليك الحصة. '+summary}]:[])
    ];
  }));
  await store.runTransaction(async tx=>{
@@ -1835,7 +1835,7 @@ function parseDay(v){if(v==null||v==='')return -1;if(v instanceof Date){const is
     return DAYS.findIndex(d=>d.h===`${y}/${b}/${a}`)}
   const n=normAr(s);const en=['sun','mon','tue','wed','thu'];let i=DNAMES.findIndex(d=>n.includes(normAr(d)));if(i<0)i=en.findIndex(d=>n.includes(d));return i}
 async function loadXLSX(){if(window.XLSX)return window.XLSX;await new Promise((ok,no)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';sc.onload=ok;sc.onerror=no;document.head.appendChild(sc)});return window.XLSX}
-function openImport(){IMP.rows=[];IMP.items=[];$('iFile').value='';$('iMap').hidden=true;$('iPrev').innerHTML='';$('iProg').textContent='';$('iGo').disabled=true;
+function openImport(){resetImportReview();IMP.rows=[];IMP.items=[];$('iFile').value='';$('iMap').hidden=true;$('iPrev').innerHTML='';$('iProg').textContent='';$('iGo').disabled=true;
   $('iSub').textContent=`ارفع ملف الحضور المصدَّر من فيوكلاس (Excel أو CSV) لأسبوع ${weekLabel(state.week)}. يُطابَق كل سطر مع حصة المعلم ويُحسب التأخير من وقت دخوله.`;$('iScrim').hidden=false;$('iDrawer').hidden=false}
 function closeImport(){$('iScrim').hidden=true;$('iDrawer').hidden=true}
 $('impBtn').onclick=openImport;$('iClose').onclick=closeImport;$('iScrim').onclick=closeImport;
@@ -1856,7 +1856,7 @@ function paintImpMap(){const opt=k=>`<option value="-1">— غير موجود �
   $('iMap').hidden=false;
   $('iMap').querySelectorAll('select,input').forEach(el=>el.onchange=()=>{if(el.dataset.f)IMP.map[el.dataset.f]=+el.value;
     try{const sv={};IF.forEach(([k])=>{if(IMP.map[k]>=0)sv[k]={i:IMP.map[k],h:IMP.head[IMP.map[k]]}});localStorage.setItem('vc-map',JSON.stringify(sv))}catch(e){}buildImport()})}
-function buildImport(){const M=IMP.map,cell=(r,k)=>M[k]>=0?r[M[k]]:'';const thr=+$('iThr').value||0,defDay=+$('iDay').value,base=$('iBase').value;const used=new Set();const num=v=>{const n=parseInt(String(v).replace(/[^\d]/g,''),10);return isNaN(n)?null:n};
+function buildImport(){resetImportReview();const M=IMP.map,cell=(r,k)=>M[k]>=0?r[M[k]]:'';const thr=+$('iThr').value||0,defDay=+$('iDay').value,base=$('iBase').value;const used=new Set();const num=v=>{const n=parseInt(String(v).replace(/[^\d]/g,''),10);return isNaN(n)?null:n};
   if(M.teacher<0){$('iPrev').innerHTML='<p class="err">حدّد عمود اسم المعلم.</p>';$('iGo').disabled=true;return}
   IMP.items=IMP.rows.map(r=>{const it={raw:{teacher:cell(r,'teacher'),date:cell(r,'date'),entry:cell(r,'entry'),start:cell(r,'start'),title:cell(r,'title')},ok:false};
     const t=matchTeacher(it.raw.teacher);if(!t){it.why='لم يُعرف المعلم';return it}it.teacher=t;
@@ -1885,7 +1885,19 @@ function paintImport(){const keep=$('iKeep').checked;const its=IMP.items;const o
   $('iGo').disabled=!okN;$('iGo').textContent=`استيراد ${okN} حصة`}
 $('iKeep').onchange=()=>{if(IMP.items.length)paintImport()};
 $('iPrev').addEventListener('change',e=>{const c=e.target.closest('[data-ii]');if(!c)return;const n=$('iPrev').querySelectorAll('[data-ii]:checked').length;$('iGo').disabled=!n;$('iGo').textContent=`استيراد ${n} حصة`});
+let importReview='';
+const resetImportReview=()=>{importReview='';};
+$('iPrev').addEventListener('change',resetImportReview);
+$('iKeep').addEventListener('change',resetImportReview);
 $('iGo').onclick=async()=>{const sel=[...$('iPrev').querySelectorAll('[data-ii]:checked')].map(c=>IMP.items[+c.dataset.ii]).filter(i=>i.ok);if(!sel.length)return;
+  const reviewKey=JSON.stringify([state.week,$('iKeep').checked,sel.map(item=>[item.id,item.raw])]);
+  if(importReview!==reviewKey){
+    importReview=reviewKey;
+    $('iProg').textContent='معاينة: '+sel.length+' حصة محددة. راجع الصفوف في المعاينة ثم اضغط الاعتماد. تحديث الرصد لا يرسل إشعارات.';
+    $('iGo').textContent='اعتماد استيراد '+sel.length+' حصة';
+    return;
+  }
+  importReview='';
   $('iGo').disabled=true;let ok=0,fail=0;const now=new Date().toISOString();
   for(const it of sel){const s=it.s,ex=state.logs[s.id]||{};const p0=splitNotes(ex);const p={...p0,notesVC:it.note.slice(0,600)};
     const doc={...ex,by:ex.by??state.role,status:it.status,reason:it.reason||ex.reason||'',entry:it.entry||ex.entry||'',present:it.present??ex.present??null,absent:it.absent??ex.absent??null,...p,notes:joinNotes(p).slice(0,2000),teacher:s.teacher,week:state.week,sup:s.sup,day:s.day,src:'viewclass',updatedAt:now,updatedBy:state.uid||''};
@@ -2136,7 +2148,7 @@ async function saveSub(id,t){
     const summary=s.subj+' · '+CLS[s.cls]+' · '+addDays(wk,s.day)+' · '+SchoolTimetable.periodTime('remote',s.slot+1,s.cls,initial.times?.[id]);
     const messages=await StaffAssignmentNotices.prepare(store,user.uid,[
       ...(old?[{name:old,title:'إلغاء حصة انتظار عن بُعد',body:'أُلغي إسناد الحصة إليك. '+summary}]:[]),
-      ...(t?[{name:t,title:'إسناد حصة انتظار عن بُعد',body:'أُسندت إليك الحصة. '+summary}]:[])
+      ...(t?[{name:t,target:wk+'_'+id,title:'إسناد حصة انتظار عن بُعد',body:'أُسندت إليك الحصة. '+summary}]:[])
     ]);
     const map=await store.runTransaction(async tx=>{
       const current=(await tx.get(ref)).data()||{};
@@ -2228,8 +2240,8 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="personnel-tasks-admin.js?v=task-expiration-20261130"></script>
 <script src="teacher-provision.js?v=personnel-3"></script>
 <script src="duty-fields.js?v=20261130-alerts"></script>
-<script src="written-duties.js?v=task-confirmation-20261130"></script>
-<script src="school-operations.js?v=20261126-nodup"></script>
+<script src="written-duties.js?v=record-previews-20261130"></script>
+<script src="school-operations.js?v=record-previews-20261130"></script>
 <link rel="stylesheet" href="school-navigation.css?v=layout-20261130">
 <link rel="stylesheet" href="ui-polish.css?v=20261127-mobile">
 <script src="school-navigation.js?v=section-search-20261130"></script>
@@ -2249,5 +2261,5 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-audit.js?v=task-confirmation-20261130"></script>
 <script src="school-backup.js?v=20261127-1"></script>
 <script src="noor-import.js?v=20261127-1"></script>
-<script src="staff-push.js?v=operations-20261130"></script><script src="staff-notifications.js?v=task-confirmation-20261130"></script>
+<script src="staff-push.js?v=operations-20261130"></script><script src="staff-notifications.js?v=record-previews-20261130"></script>
 </html>

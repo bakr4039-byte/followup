@@ -57,7 +57,24 @@ const remote=remoteFilterEnabled(),status=$('statusFilter');
 status.disabled=!remote;($('teacherStatusFilterLabel')||status).hidden=!remote;
 document.querySelectorAll('#account .metrics,#account #downloadPdf').forEach(el=>el.hidden=!remote);
 const c=stats();$('mTotal').textContent=c.total;$('mLogged').textContent=c.logged;$('mPending').textContent=c.pending;$('mIssues').textContent=c.issues;$('progress').style.width=c.percent+'%';$('progressText').textContent=`رُصدت ${c.percent}% من حصص الأسبوع · عُقدت ${c.held} حصة`;
-const selected=$('day').value;document.querySelectorAll('[data-day]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.day===selected)));const list=filtered();$('listTitle').textContent=selected==='all'?'حصص الأسبوع':`حصص ${DAYS[+selected].n}`;$('listCount').textContent=`${list.length} حصة ضمن العرض الحالي`;if(selected!=='all'&&modeWord(Number(selected))==='إجازة'){$('listTitle').textContent=DAYS[Number(selected)].n+' · إجازة';$('progressText').textContent='';}else if(!remote)$('progressText').textContent='';const opened=new Set([...$('lessons').querySelectorAll('details[open]')].map(d=>d.dataset.lesson));$('lessons').innerHTML=list.map(s=>s.mode==='onsite'?OnsiteSchedule.teacherCard(s,DAYS[s.day]):`<article class="lesson">${lessonHeader(s)}${lessonLink(s.id)}<details data-lesson="${s.id}" ${opened.has(s.id)?'open':''}><summary>عرض تفاصيل التقرير</summary>${report(s)}</details></article>`).join('')||`<div class="empty">${visibleMine().length?'لا توجد حصص مطابقة لهذا اليوم أو الحالة. اختر «الأسبوع كاملًا» أو غيّر الفلتر.':(onsiteTeacherError?'تعذّر تحميل الجدول الحضوري. حاول تحديث الصفحة.':!onsiteTeacherReady&&DAYS.some((_,i)=>!WeekModes.remote(teacherModes,WEEK,i))?'جارٍ تحميل الجدول الحضوري…':'لا توجد حصص في جدول هذا الأسبوع.').toString()}</div>`;renderNext()}
+const selected=$('day').value;document.querySelectorAll('[data-day]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.day===selected)));const list=filtered();$('listTitle').textContent=selected==='all'?'حصص الأسبوع':`حصص ${DAYS[+selected].n}`;$('listCount').textContent=`${list.length} حصة ضمن العرض الحالي`;if(selected!=='all'&&modeWord(Number(selected))==='إجازة'){$('listTitle').textContent=DAYS[Number(selected)].n+' · إجازة';$('progressText').textContent='';}else if(!remote)$('progressText').textContent='';const opened=new Set([...$('lessons').querySelectorAll('details[open]')].map(d=>d.dataset.lesson));$('lessons').innerHTML=list.map(s=>s.mode==='onsite'?'<div data-coverage-record="'+esc(s.id)+'">'+OnsiteSchedule.teacherCard(s,DAYS[s.day])+'</div>':`<article data-coverage-record="${esc(s.id)}" class="lesson">${lessonHeader(s)}${lessonLink(s.id)}<details data-lesson="${s.id}" ${opened.has(s.id)?'open':''}><summary>عرض تفاصيل التقرير</summary>${report(s)}</details></article>`).join('')||`<div class="empty">${visibleMine().length?'لا توجد حصص مطابقة لهذا اليوم أو الحالة. اختر «الأسبوع كاملًا» أو غيّر الفلتر.':(onsiteTeacherError?'تعذّر تحميل الجدول الحضوري. حاول تحديث الصفحة.':!onsiteTeacherReady&&DAYS.some((_,i)=>!WeekModes.remote(teacherModes,WEEK,i))?'جارٍ تحميل الجدول الحضوري…':'لا توجد حصص في جدول هذا الأسبوع.').toString()}</div>`;renderNext();focusCoverage()}
+let coverageFocus='';
+function focusCoverage(){
+  if(!coverageFocus)return;
+  const card=[...$('lessons').querySelectorAll('[data-coverage-record]')].find(el=>el.dataset.coverageRecord===coverageFocus);
+  if(card){coverageFocus='';card.tabIndex=-1;card.scrollIntoView({block:'center'});card.focus({preventScroll:true});}
+}
+window.openCoverageAssignment=key=>{
+  const match=/^(\d{4}-\d{2}-\d{2})_([a-z0-9-]+)$/.exec(key);
+  if(!match||!profile)return false;
+  const week=$('week');
+  if(![...week.options].some(o=>o.value===match[1]))return false;
+  document.querySelector('.school-sidebar-links [data-workspace-key="schedule"]')?.click();
+  coverageFocus=match[2];$('day').value='all';$('statusFilter').value='all';
+  if(WEEK!==match[1]){week.value=match[1];week.onchange();}
+  else render();
+  return true;
+};
 function modeWord(i){const m=WeekModes.dayMode(teacherModes,WEEK,i);return m==='remote'?'عن بُعد':m==='holiday'?'إجازة':'حضوري'}
 function paintDays(){const v=$('day').value;$('day').innerHTML='<option value="all">الأسبوع كاملًا</option>';DAYS.forEach((d,i)=>{if(teacherModesReady)$('day').add(new Option(d.n+' · '+(modeWord(i)),i))});$('day').value=v==='all'||teacherModesReady&&/^[0-4]$/.test(v)?v:'all';$('dayTabs').innerHTML=`<button class="tab" data-day="all" aria-pressed="false">الأسبوع كاملًا</button>`+DAYS.map((d,i)=>!teacherModesReady?'':`<button class="tab" data-day="${i}" aria-pressed="false">${d.n}<small>${d.h} · ${modeWord(i)}</small></button>`).join('');$('period').textContent=`الأسبوع من ${DAYS[0].n} ${DAYS[0].h}هـ إلى ${DAYS[4].n} ${DAYS[4].h}هـ`}
 allWeeks().reverse().forEach(w=>{const d=weekDays(w);$('week').add(new Option((w===CUR_WEEK?'هذا الأسبوع · ':'')+d[0].h+' – '+d[4].h+'هـ',w))});$('week').value=WEEK;paintDays();
