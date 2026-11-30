@@ -662,6 +662,18 @@
       return '<tr><td>'+escape(student.name)+'</td><td>'+escape(className(student.classId))+'</td><td>'+student.absent+' / '+student.expected+'</td><td>'+Math.round(student.absent*100/student.expected)+'%</td><td>'+(link?'<a target="_blank" rel="noopener noreferrer" href="'+escape(link)+'">رسالة واتساب لولي الأمر</a>':'جوال ولي الأمر غير مسجّل')+'</td></tr>';
     }).join('')+'</tbody></table></div>':'<p>لا يوجد طلاب غابوا عن أكثر من نصف حصصهم في الفترة المختارة.</p>';
     const halfSection='<h3>طلاب غابوا عن أكثر من نصف حصصهم في الفترة</h3>'+halfList;
+    const repeated=new Map();
+    if(kind==='absence'&&manager()){
+      for(const record of book.dailyRecords||book.records){
+        for(const student of record.students.filter(row=>row.status==='absent')){
+          if(!repeated.has(student.id))repeated.set(student.id,{name:student.name,lessons:new Set()});
+          repeated.get(student.id).lessons.add(record.date+' · '+className(record.classId)+' · الحصة '+record.period);
+        }
+      }
+    }
+    const repeatedSection=kind==='absence'&&manager()?'<section><h3>الطلاب المتكرر غيابهم</h3>'+
+      '<label>الحد الأدنى لحصص الغياب <input id="saRepeatedMinimum" type="number" min="1" max="999" value="5"></label>'+
+      '<div id="saRepeatedResults" aria-live="polite"></div></section>':'';
     const reportDate=cardDay;
     const level=count=>count>=20?['l3','20 يومًا فأكثر: إحالة إلى لجنة التوجيه والإرشاد']:count>=10?['l2','10 أيام: إنذار واستدعاء ولي الأمر']:count>=5?['l1','5 أيام: تنبيه أول والتواصل مع ولي الأمر']:null;
     const escalated=totals.filter(row=>level(row.absent));
@@ -675,7 +687,7 @@
     }).join(''));
     host.innerHTML='<h3>تقارير الطلاب للفترة '+escape(book.from)+' إلى '+escape(book.to)+'</h3><p>يحسب حضور اليوم من حضور حصة واحدة على الأقل، ويحسب غياب اليوم الكامل بعد رصد كل الحصص المطلوبة بالغياب. المتأخرون ضمن الحضور. الأيام غير المكتملة تحتاج استكمال الرصد. إحصاءات الأيام تشمل جميع حصص الطالب، وفلاتر المعلم والحصة تطبق على ترتيب المعلمين وسجل الحصص.</p><div class="sa-actions"><button type="button" id="saReportPrint">طباعة التقارير / حفظ PDF</button><button type="button" id="saReportExport">تنزيل التقارير Excel (CSV)</button></div>'+
       ((kind==='all'||kind==='students')?'<h3>سجل أيام حضور وغياب كل طالب</h3>'+students:'')+
-      (kind==='absence'?'<h3>غياب يوم '+escape(reportDate)+'</h3><p>طلاب رُصد لهم غياب في حصة واحدة على الأقل: '+todayRows.length+' · غياب اليوم الكامل: '+todayRows.filter(row=>row.status==='absent').length+'</p>'+absent+escalation:'')+(kind==='absence'?halfSection:'')+
+      (kind==='absence'?'<h3>غياب يوم '+escape(reportDate)+'</h3><p>طلاب رُصد لهم غياب في حصة واحدة على الأقل: '+todayRows.length+' · غياب اليوم الكامل: '+todayRows.filter(row=>row.status==='absent').length+'</p>'+absent+escalation:'')+(kind==='absence'?halfSection:'')+repeatedSection+
       ((kind==='all'||kind==='daily')?'<h3>تقرير الحضور والغياب اليومي</h3>'+daily:'')+
       ((kind==='all'||kind==='teachers')?'<h3>أعلى المعلمين حضورًا للطلاب لكل صف</h3><p>الترتيب حسب نسبة الحضور من الحالات المرصودة في الحصص، وتطبق فلاتر الصف والشعبة والحصة والمعلم.</p>'+ranking:'')+((kind==='all'||kind==='classes')?'<h3>متابعة الفصول أسبوعيًا</h3><p>نسبة أيام الحضور لكل فصل في آخر ستة أسابيع من الفترة، والتغير عن الأسبوع السابق، وعدد الطلاب الذين غابوا عن أكثر من نصف حصصهم.</p>'+classWeekly+halfSection:'');
     for(const heading of host.querySelectorAll('h3')){
@@ -700,6 +712,23 @@
         root.open('https://wa.me/?text='+encodeURIComponent(report),'_blank','noopener');
       };
       heading.insertAdjacentElement('afterend',share);
+    }
+    const minimum=$('saRepeatedMinimum');
+    if(minimum){
+      const paintRepeated=()=>{
+        const threshold=minimum.valueAsNumber;
+        const result=$('saRepeatedResults');
+        if(!Number.isInteger(threshold)||threshold<1||threshold>999){
+          result.textContent='أدخل عددًا صحيحًا من 1 إلى 999.';return;
+        }
+        const rows=[...repeated.values()].filter(student=>student.lessons.size>=threshold)
+          .sort((a,b)=>b.lessons.size-a.lessons.size||a.name.localeCompare(b.name,'ar'));
+        result.innerHTML=rows.length?table(['الطالب','حصص الغياب','التاريخ والفصل والحصة'],rows.map(student=>cells([
+          student.name,student.lessons.size,[...student.lessons].sort().join('، ')
+        ])).join('')):'<p>لم يبلغ أي طالب الحد المحدد خلال الفترة المعروضة.</p>';
+      };
+      minimum.addEventListener('input',paintRepeated);
+      paintRepeated();
     }
     for(const control of host.querySelectorAll('[data-sa-act]'))control.onclick=()=>{
       const row=escalated.find(item=>item.id===control.dataset.saAct);
@@ -1079,8 +1108,35 @@
             pending.set(key,{key,date,classId:id,classLabel:classLabel(c),period,teacher:lesson.teacher,subject:lesson.subj,roster,marks:result.matched});
           }
         }
-        matched=[...pending.values()];
+        const candidates=[...pending.values()];
+        const differences=[];
+        for(let offset=0;offset<candidates.length;offset+=12){
+          differences.push(...await Promise.all(candidates.slice(offset,offset+12).map(async item=>{
+            const snapshot=await db.doc('studentAttendance/'+item.key).get({source:'server'});
+            const previous=snapshot.data()||{};
+            const current=new Map((previous.students||[]).map(row=>[row.id,row]));
+            const marks=[...item.marks];
+            const counts=values=>['present','absent'].map(status=>values.filter(mark=>mark?.status===status).length);
+            const [oldPresent,oldAbsent]=counts(marks.map(([id])=>current.get(id)));
+            const [newPresent,newAbsent]=counts(marks.map(([,mark])=>mark));
+            return {item,exists:snapshot.exists,oldPresent,oldAbsent,newPresent,newAbsent,
+              changed:marks.filter(([id,mark])=>current.get(id)?.status!==mark.status).length};
+          })));
+        }
+        matched=candidates;
         output.textContent='المطابق: '+matched.length+' سجل شعبة وحصة. تحتاج مراجعة: '+review+'. أسماء غير مطابقة: '+missing+'.';
+        const comparison=document.createElement('table');
+        const header=comparison.createTHead().insertRow();
+        for(const label of ['التاريخ والشعبة والحصة','حالة سجل المنصة','مسجّل للفئة المطابقة (حاضر / غائب)','تقرير فيوكلاس للفئة المطابقة (حاضر / غائب)','حالات مختلفة']){
+          const cell=document.createElement('th');cell.scope='col';cell.textContent=label;header.append(cell);
+        }
+        const body=comparison.createTBody();
+        for(const row of differences.filter(result=>!result.exists||result.changed)){
+          const line=body.insertRow();
+          for(const value of [row.item.date+' · '+row.item.classLabel+' · '+row.item.period,row.exists?'موجود':'لا يوجد سجل',
+            row.oldPresent+' / '+row.oldAbsent,row.newPresent+' / '+row.newAbsent,row.changed])line.insertCell().textContent=value;
+        }
+        if(body.rows.length)output.append(comparison);
         save.hidden=!matched.length;
       }catch(err){output.textContent=message(err);}
       finally{lock(false);}

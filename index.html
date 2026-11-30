@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
-<head><script src="action-reminders.js?v=mobile-records-20261130"></script><script src="record-workflow.js?v=coordinator-20261110-2"></script><script src="week-modes.js?v=daily-20261108-1"></script><script src="onsite-schedule.js?v=day-mode-20261130"></script>
+<head><script src="action-reminders.js?v=school-improvements-20261130"></script><script src="record-workflow.js?v=coordinator-20261110-2"></script><script src="week-modes.js?v=daily-20261108-1"></script><script src="onsite-schedule.js?v=day-mode-20261130"></script>
 <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.google.com https://www.recaptcha.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://www.google.com https://api.github.com https://cdnjs.cloudflare.com https://www.gstatic.com data: blob:; worker-src 'self' blob: https://cdnjs.cloudflare.com; frame-src 'self' blob: data: https://www.google.com https://www.recaptcha.net https://alsahafa-followup.firebaseapp.com; media-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'"><meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="theme-color" content="#116c59">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -886,6 +886,16 @@ function onlineWeek(w=state.week,day){return weekModesReady&&WeekModes.remote(we
 function isHol(day,w=state.week){return weekModesReady&&WeekModes.dayMode(weekModes,w,day)==='holiday'}
 function onlineLessons(w=state.week){return weekModesReady?S.filter(s=>onlineWeek(w,s.day)):[]}
 function paintWeekMode(){const el=$('weekMode');if(!el)return;{const wb=$('holidayWeekBtn'),db=$('holidayDayBtn');if(wb&&db){const admin=state.role===-1,busy=!weekModesReady||weekModeSaving,wh=weekModesReady&&WeekModes.holiday(weekModes,state.week),dh=isHol(state.day);wb.hidden=db.hidden=!admin;wb.disabled=db.disabled=busy;wb.setAttribute('aria-pressed',String(wh));db.setAttribute('aria-pressed',String(dh));wb.textContent=wh?'↩ إلغاء إجازة الأسبوع':'🌴 إجازة الأسبوع';db.textContent=dh?'↩ إلغاء إجازة '+DAYS[state.day].n:'🌴 إجازة '+DAYS[state.day].n;}}$('weekModeLabel').hidden=state.role!==-1;el.value=WeekModes.summary(weekModes,state.week);el.disabled=!weekModesReady||weekModeSaving;$('vSubs').hidden=state.role!==-1||!onlineWeek(state.week,state.day);$('dayModesPanel').hidden=state.role!==-1;if(state.role===-1)$('dayModeChoices').innerHTML=DAYS.map((d,i)=>'<label style="display:grid;gap:5px;min-width:130px">'+d.n+' · '+d.h+'<select data-mode-day="'+i+'" aria-label="نوع دوام '+d.n+'" '+(!weekModesReady||weekModeSaving?'disabled':'')+'><option value="remote" '+(WeekModes.dayMode(weekModes,state.week,i)==='remote'?'selected':'')+'>عن بُعد</option><option value="onsite" '+(WeekModes.dayMode(weekModes,state.week,i)==='onsite'?'selected':'')+'>حضوري</option><option value="holiday" '+(isHol(i)?'selected':'')+'>إجازة</option></select></label>').join('');$('sups').hidden=!onlineWeek(state.week,state.day);const onsite=DAYS.filter((d,i)=>WeekModes.dayMode(weekModes,state.week,i)==='onsite'),hol=DAYS.filter((d,i)=>isHol(i));$('dayModesNotice').textContent=weekModesReady?(onsite.length||hol.length?[onsite.length?'أيام حضورية مستبعدة من متابعة عن بُعد: '+onsite.map(d=>d.n).join('، '):'',hol.length?'أيام إجازة لا تُحتسب في التقارير: '+hol.map(d=>d.n).join('، '):''].filter(Boolean).join(' · '):'جميع أيام الأسبوع عن بُعد'):'';}
+async function previewDayModeNotice(changes){
+  if(!changes.length)return null;
+  const body=changes.map(({date,before,after})=>date+' · '+modeTitles[before]+' ← '+modeTitles[after]).join('\n');
+  const approved=await UIKit.confirm('تغيير نوع الدوام\n'+body+'\nإرسال هذا التنبيه إلى جميع المنسوبين عند الحفظ؟',{ok:'إرسال عند الحفظ'});
+  return approved?body:null;
+}
+function addDayModeNotice(tx,ref,body,user){
+  if(!body)return;
+  tx.set(ref,{title:'تغيير نوع الدوام',body,sender:user.uid,sentAt:firebase.firestore.FieldValue.serverTimestamp()});
+}
 async function saveDayMode(day,mode){
   const user=firebase.auth().currentUser, wk=state.week;
   if(state.role!==-1||!user||!state.db||!weekModesReady||weekModeSaving)return;
@@ -898,13 +908,18 @@ async function saveDayMode(day,mode){
       const lines=review.flatMap(entry=>[entry.date+' · '+entry.issues.length+' ملاحظة',...entry.issues.slice(0,5)]);
       if(!await UIKit.confirm(['فحص جاهزية التعليم عن بُعد',...lines,'اعتماد نوع الدوام؟'].join('\n'),{ok:'اعتماد'}))return;
     }
+    const previousModes=days.map(index=>WeekModes.dayMode(weekModes,wk,index));
+    const notice=await previewDayModeNotice(days.flatMap((index,i)=>previousModes[i]===mode?[]:[
+      {date:addDays(wk,index),before:previousModes[i],after:mode}
+    ]));
+    const message=firebase.firestore().collection('staffNotifications').doc();
     await firebase.firestore().runTransaction(async tx=>{const ref=firebase.firestore().doc('weekModes/'+wk);
       const snap=await tx.get(ref),old=snap.data()||{mode:'remote'};
       if(firebase.auth().currentUser?.uid!==user.uid||state.role!==-1||state.week!==wk)throw Error('تغيّر الأسبوع أو الحساب.');
-      if(mode==='remote'&&days.some(index=>
-        (WeekModes.dayMode({[wk]:snap.data()},wk,index)!=='remote')!==newlyRemote.includes(index)))throw Error('تغيّر نوع الدوام. أعد الفحص.');
+      if(days.some((index,i)=>WeekModes.dayMode({[wk]:snap.data()},wk,index)!==previousModes[i]))throw Error('تغيّر نوع الدوام. أعد الفحص.');
       const data=day==null?{mode,days:{}}:{mode:old.mode||'remote',days:{...(old.days||{}),[String(day)]:mode}};
       tx.set(ref,{...data,updatedBy:user.uid,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+      addDayModeNotice(tx,message,notice,user);
     });
     toast(day==null?'تم تطبيق نوع الدوام على جميع أيام الأسبوع':'تم حفظ نوع دوام '+DAYS[day].n);
   }catch(error){toast(error.code?'تعذّر حفظ نوع الدوام':error.message||'تعذّر حفظ نوع الدوام');}
@@ -1460,6 +1475,55 @@ window.__FUACC.weeklyCoverage = async () => {
  }
  return {week,rows:[...counts.values()].sort((a,b)=>b.onsite+b.remote-a.onsite-a.remote||a.name.localeCompare(b.name,'ar'))};
 };
+window.__FUACC.prepareMissingLessonReminders = async ids=>{
+ const user=firebase.auth().currentUser, today=window.__FUACC.todayReadiness();
+ if(state.role!==-1||!user||!today?.viewingCurrent||today.mode!=='remote'||!today.missing)throw Error('بيانات اليوم عن بُعد غير متاحة.');
+ const missing=new Map(today.missing.map(row=>[row.id,row]));
+ if(!ids.length||ids.some(id=>!missing.has(id)))throw Error('راجع الحصص المحددة؛ تغيّرت قائمة الروابط الناقصة.');
+ const db=firebase.firestore(), access=await db.collection('staffAccess').get({source:'server'});
+ if(firebase.auth().currentUser?.uid!==user.uid||state.role!==-1)throw Error('تغيّر الحساب.');
+ const groups=new Map(), unresolved=[];
+ for(const id of new Set(ids)){
+   const row=byId[id];
+   const profiles=access.docs.filter(doc=>doc.data().active===true&&doc.data().role===row.sup);
+   if(profiles.length!==1){unresolved.push(missing.get(id).label);continue;}
+   const profile=profiles[0];
+   if(!groups.has(profile.id))groups.set(profile.id,{uid:profile.id,role:row.sup,name:roleName(row.sup),labels:[],ids:[]});
+   const group=groups.get(profile.id);
+   group.labels.push(missing.get(id).label);
+   group.ids.push(id);
+ }
+ return {week:today.week,owner:user.uid,groups:[...groups.values()],unresolved};
+};
+window.__FUACC.sendMissingLessonReminders = async plan=>{
+ const user=firebase.auth().currentUser, today=window.__FUACC.todayReadiness();
+ if(state.role!==-1||!user||user.uid!==plan.owner||today?.week!==plan.week||!today.viewingCurrent||!today.missing)throw Error('تغيّر الحساب أو اليوم المعروض.');
+ const missing=new Map(today.missing.map(row=>[row.id,row.label]));
+ const db=firebase.firestore();
+ const batch=plan.groups.map(group=>({group,ref:db.collection('staffInbox/'+group.uid+'/messages').doc()}));
+ const ids=[...new Set(plan.groups.flatMap(group=>group.ids))];
+ await db.runTransaction(async tx=>{
+   const [profiles,weekly,legacy,mode]=await Promise.all([
+     Promise.all(batch.map(({group})=>tx.get(db.doc('staffAccess/'+group.uid)))),
+     Promise.all(ids.map(id=>tx.get(db.doc('links/'+linkDocId(id,plan.week))))),
+     Promise.all(ids.map(id=>tx.get(db.doc('links/'+id)))),
+     tx.get(db.doc('weekModes/'+plan.week))
+   ]);
+   const links=buildLinks(plan.week,new Map(ids.map((id,index)=>[id,legacy[index].data()])),
+     new Map(ids.map((id,index)=>[id,weekly[index].data()])));
+   if(ids.some(id=>safeUrl(links[id])||WeekModes.dayMode({[plan.week]:mode.data()},plan.week,byId[id].day)!=='remote'))throw Error('حُدّثت بعض الحصص؛ أعد المعاينة.');
+   if(firebase.auth().currentUser?.uid!==user.uid||state.role!==-1)throw Error('تغيّر الحساب.');
+   batch.forEach(({group,ref},index)=>{
+     const data=profiles[index].data();
+     if(!data?.active||data.role!==group.role||group.ids.some(id=>!missing.has(id)))throw Error('تغيّرت بيانات المشرف أو الحصة.');
+     const lines=group.ids.map(id=>missing.get(id));
+     const prefix='يرجى متابعة إضافة روابط حصص اليوم من فيوكلاس إلى المنصة:';
+     const full=prefix+'\n'+lines.join('\n');
+     const text=full.length<=1000?full:prefix+'\nعدد الحصص: '+lines.length+' · راجع الحصص بلا رابط في جدول اليوم.';
+     tx.set(ref,{title:'متابعة روابط حصص اليوم',body:text,sender:user.uid,sentAt:firebase.firestore.FieldValue.serverTimestamp()});
+   });
+ });
+};
 window.__FUACC.nextWeekPlan = async () => {
  if(state.role!==-1||!firebase.auth().currentUser)throw Error('متاح للمدير فقط.');
  const week=addDays(CUR_WEEK,7);
@@ -1473,12 +1537,17 @@ window.__FUACC.saveNextWeekPlan = async (plan,modes) => {
  if(state.role!==-1||!user||plan.week!==addDays(CUR_WEEK,7)||modes.length!==5||
     !modes.every(mode=>['remote','onsite','holiday'].includes(mode)))throw Error('راجع إعداد الأسبوع القادم.');
  const db=firebase.firestore(), ref=db.doc('weekModes/'+plan.week);
+ const notice=await previewDayModeNotice(plan.days.flatMap((day,index)=>day.mode===modes[index]?[]:[
+   {date:day.date,before:day.mode,after:modes[index]}
+ ]));
+ const message=db.collection('staffNotifications').doc();
  await db.runTransaction(async tx=>{
    const previous=(await tx.get(ref)).data();
    if((previous?.updatedAt?.toMillis()||0)!==plan.revision)throw Error('تغيّر الإعداد منذ فتحه. أعد فتح الشاشة.');
    if(firebase.auth().currentUser?.uid!==user.uid||state.role!==-1)throw Error('تغيّر الحساب.');
    tx.set(ref,{mode:modes[0],days:Object.fromEntries(modes.map((mode,index)=>[String(index),mode])),
      updatedBy:user.uid,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+   addDayModeNotice(tx,message,notice,user);
  });
 };
 window.__FUACC.todayLinkQuality = () => {
@@ -2352,19 +2421,19 @@ function showBanner(t){const b=$('banner');b.textContent=t;b.hidden=false}
 <script src="school-navigation.js?v=section-search-20261130"></script>
 <script src="school-shell.js?v=20261127-1"></script>
 <script src="pending-assignments.js?v=linked-identities-20261109-1"></script>
-<script src="home-dashboard.js?v=manager-five-20261130"></script>
+<script src="home-dashboard.js?v=school-improvements-20261130"></script>
 <script src="school-tick.js?v=20261127-1"></script>
 <script src="school-profiles.js?v=20261127-tick"></script>
 <script src="school-supervision.js?v=20261127-tick"></script>
 <script src="school-forms.js?v=admin-scope-20261130"></script>
 <script src="school-timetable.js?v=lesson-time-20261130"></script>
 </body>
-<script src="student-attendance.js?v=admin-scope-20261130"></script>
+<script src="student-attendance.js?v=school-improvements-20261130"></script>
 <script src="activity-log.js?v=20261127-1"></script>
 <script src="school-family.js?v=20261127-m48"></script>
 <script src="school-radio.js?v=20261127-m48"></script>
 <script src="school-audit.js?v=task-confirmation-20261130"></script>
 <script src="school-backup.js?v=backup-preview-20261130"></script>
 <script src="noor-import.js?v=20261127-1"></script>
-<script src="staff-push.js?v=operations-20261130"></script><script src="staff-notifications.js?v=manager-five-20261130"></script>
+<script src="staff-push.js?v=operations-20261130"></script><script src="staff-notifications.js?v=school-improvements-20261130"></script>
 </html>

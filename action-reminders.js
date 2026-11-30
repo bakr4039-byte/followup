@@ -198,7 +198,7 @@
     panel.replaceChildren();
     const views = document.createElement('div');
     views.className = 'nc-actions';
-    for (const [key, title] of [['actions','تحتاج إجراء'],['inbox','الرسائل الواردة']]) {
+    for (const [key, title] of [['actions','إجراءاتي'],['inbox','الرسائل الواردة']]) {
       const tab = document.createElement('button');
       tab.type = 'button';
       tab.textContent = title;

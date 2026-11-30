@@ -632,8 +632,15 @@
 
         const recipients = [...names.values()].filter(person => person.lessons.length || person.duties.length)
           .sort((a,b) => a.name.localeCompare(b.name,'ar'));
-        const ready = recipients.filter(person => person.phones.size === 1).length;
-        status.textContent = 'جاهزة: ' + ready + ' · تحتاج مراجعة رقم: ' + (recipients.length-ready);
+        const phoneOwners = new Map();
+        for(const person of recipients)for(const phone of person.phones){
+          if(!phoneOwners.has(phone))phoneOwners.set(phone,new Set());
+          phoneOwners.get(phone).add(person.name);
+        }
+        const shared = person => [...person.phones].some(phone=>phoneOwners.get(phone).size>1);
+        const ready = recipients.filter(person => person.phones.size === 1 && !shared(person)).length;
+        status.textContent = 'جاهزة: ' + ready + ' · تحتاج مراجعة رقم: ' + (recipients.length-ready) +
+          ' · أرقام مشتركة: ' + [...phoneOwners.values()].filter(owners=>owners.size>1).length;
         for (const note of notes) {
           const p = document.createElement('p');
           p.textContent = note;
@@ -656,7 +663,12 @@
           body.textContent = message;
           preview.append(label,body);
           card.append(heading,preview);
-          if (person.phones.size === 1) {
+          const phones = document.createElement('p');
+          phones.dir = 'ltr';
+          phones.style.textAlign = 'start';
+          phones.textContent = [...person.phones].map(number=>'+'+number).join(' / ');
+          if(person.phones.size)card.append(phones);
+          if (person.phones.size === 1 && !shared(person)) {
             const button = action('فتح واتساب', () => {
               if (auth.currentUser?.uid !== owner || send.hidden) return;
               root.open('https://wa.me/' + [...person.phones][0] + '?text=' + encodeURIComponent(message), '_blank', 'noopener,noreferrer');
@@ -665,7 +677,8 @@
             card.append(button);
           } else {
             const warning = document.createElement('p');
-            warning.textContent = person.phones.size ? 'أكثر من رقم مطابق. راجع بيانات المنسوب.' : 'لم يُعثر على رقم جوال مطابق.';
+            warning.textContent = shared(person) ? 'الرقم يطابق أكثر من منسوب. راجع بيانات الحسابات قبل الإرسال.' :
+              person.phones.size ? 'أكثر من رقم مطابق. راجع بيانات المنسوب.' : 'لم يُعثر على رقم جوال مطابق.';
             card.append(warning);
           }
           results.append(card);
@@ -940,6 +953,62 @@
     }).catch(() => {
       status.textContent = draft?.recipient ? 'تعذّر التحقق من مستلم المسودة. افتح نافذة الإرسال مجددًا.' : 'تعذّر تحميل قائمة المنسوبين. يمكنك الإرسال للجميع.';
     });
+    const templatesRef=db.doc('config/notificationTemplates');
+    const defaultTemplates=[
+      {name:'تذكير حصة',title:'تذكير بالحصة',body:'السلام عليكم {الاسم}، نذكّركم بالحصة المقررة في {الموعد}. راجعوا التفاصيل في جدولكم.'},
+      {name:'تذكير مناوبة',title:'تذكير بالمناوبة',body:'السلام عليكم {الاسم}، نذكّركم بالمناوبة المقررة في {الموعد}. راجعوا تفاصيل المناوبة في المنصة.'},
+      {name:'تذكير تكليف',title:'تذكير بالتكليف',body:'السلام عليكم {الاسم}، نرجو مراجعة التكليف في المنصة وتأكيده قبل {الموعد}.'},
+      {name:'تذكير مساءلة',title:'تذكير بالرد على المساءلة',body:'السلام عليكم {الاسم}، نرجو مراجعة المساءلة في حسابكم والرد قبل {الموعد}.'}
+    ];
+    const templates=document.createElement('fieldset');
+    templates.innerHTML='<legend>قوالب الرسائل</legend><label>القالب <select name="messageTemplate"></select></label> '+
+      '<label>الموعد المذكور في الرسالة <input name="templateTime" maxlength="80"></label> '+
+      '<button type="button" data-use-template>معاينة في حقل الرسالة</button> '+
+      '<button type="button" data-store-template disabled>حفظ النص الحالي كقالب</button>';
+    form.insertBefore(templates,form.firstChild.nextSibling);
+    const menu=form.elements.messageTemplate, storeTemplate=templates.querySelector('[data-store-template]');
+    function renderTemplates(custom){
+      const selected=menu.value;
+      menu.replaceChildren();
+      [...defaultTemplates,...custom].forEach((item,index)=>menu.add(new Option(item.name,String(index))));
+      if([...menu.options].some(option=>option.value===selected))menu.value=selected;
+      templates.querySelector('[data-use-template]').onclick=()=>{
+        const item=[...defaultTemplates,...custom][Number(menu.value)];
+        const name=recipientField.value?recipientField.selectedOptions[0]?.text:'منسوبي المدرسة';
+        const time=form.elements.templateTime.value.trim();
+        if(!item)return;
+        if(!time&&item.body.includes('{الموعد}')){status.textContent='أدخل الموعد المذكور في القالب.';return;}
+        const substitute=value=>value.replaceAll('{الاسم}',()=>name).replaceAll('{الموعد}',()=>time);
+        form.elements.title.value=substitute(item.title).slice(0,120);
+        form.elements.body.value=substitute(item.body).slice(0,1000);
+        status.textContent='راجع نص الرسالة قبل الإرسال.';
+      };
+    }
+    renderTemplates([]);
+    templatesRef.get({source:'server'}).then(snapshot=>{
+      if(!form.isConnected||auth.currentUser?.uid!==user.uid)return;
+      renderTemplates(snapshot.data()?.items||[]);
+      storeTemplate.disabled=false;
+    }).catch(()=>{});
+    storeTemplate.onclick=async()=>{
+      if(auth.currentUser?.uid!==user.uid||send.hidden)return;
+      const title=form.elements.title.value.trim(), body=form.elements.body.value.trim();
+      if(!title||!body){status.textContent='اكتب عنوان القالب ونصّه أولًا.';return;}
+      storeTemplate.disabled=true;
+      try{
+        const items=await db.runTransaction(async tx=>{
+          const previous=(await tx.get(templatesRef)).data()?.items||[];
+          if(auth.currentUser?.uid!==user.uid||send.hidden)throw Error('تغيّر الحساب.');
+          const current={name:title,title,body};
+          const next=[...previous.filter(item=>item.name!==current.name),current];
+          if(next.length>20)throw Error('يمكن حفظ 20 قالبًا مخصصًا.');
+          tx.set(templatesRef,{items:next});
+          return next;
+        });
+        if(form.isConnected){renderTemplates(items);status.textContent='تم حفظ القالب في حساب الإدارة.';}
+      }catch(error){status.textContent=error.code?'تعذّر حفظ القالب.':error.message;}
+      finally{storeTemplate.disabled=false;}
+    };
     const saveDraft = form.querySelector('[data-save-draft]');
     saveDraft.onclick = () => {
       if (auth.currentUser?.uid !== user.uid || !ready || recipientField.value === 'unavailable') return;

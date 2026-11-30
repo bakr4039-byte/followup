@@ -53,6 +53,7 @@ function ensure(){
       if(key==='quality')root.ReadinessTools?.quality();
       if(key==='prepare')root.ReadinessTools?.nextWeek();
       if(key==='weekly')root.ReadinessTools?.weekly();
+      if(key==='missing-batch')root.ReadinessTools?.missingBatch();
       if(key==='confirmations')document.getElementById('staffOverdueConfirmations')?.click();
       return;
     }
@@ -116,6 +117,7 @@ function readinessHTML(){
     if(day.duties)entries+=day.duties.unassigned.slice(0,5).map(label=>row(label)).join('');
   }else{
     entries+=row(day.missing==null?'جارٍ التحقق من الروابط':'حصص تحتاج رابطًا: '+day.missing.length,btn('schedule','فتح الجدول'));
+    if(day.missing?.length)entries+=row('تكليف المشرفين بمتابعة الروابط الناقصة',btn('missing-batch','اختيار الحصص وإعداد التنبيه'));
     entries+=(day.missing||[]).map(item=>row(item.label,btn('lesson','إضافة الرابط',item.id))).join('');
     entries+=row('فحص الروابط وتعارض المعلمين وأعداد الحضور',btn('quality','فحص جودة البيانات'));
     entries+=row('الحصص الجارية: '+day.active.length,btn('schedule','عرض الحصص'));
@@ -484,7 +486,7 @@ setInterval(schedule,60000);schedule();
     const node=el('button',title);node.type='button';node.className='btn';node.onclick=handler;return node;
   };
   let dialog;
-  function openCoverage(){
+  async function openCoverage(){
     const plan=F.onsiteCoveragePlan();
     if(!plan)return;
     if(!dialog){
@@ -495,6 +497,17 @@ setInterval(schedule,60000);schedule();
     }
     const absent=new Set(plan.absent);
     const duties=F.todayReadiness()?.duties?.assignments||[];
+    let weekly;
+    try{weekly=await F.weeklyCoverage();}catch(error){weekly=null;}
+    const currentPlan=F.onsiteCoveragePlan();
+    if(!currentPlan||currentPlan.week!==plan.week||currentPlan.day!==plan.day)return;
+    if(JSON.stringify(currentPlan.assignments)!==JSON.stringify(plan.assignments)||JSON.stringify(currentPlan.absent)!==JSON.stringify(plan.absent))return;
+    const weeklyCounts=new Map((weekly?.rows||[]).map(row=>[row.name,row.onsite+row.remote]));
+    const weeklyLoad=teacher=>{
+      const saved=Object.values(plan.assignments).filter(name=>name===teacher).length;
+      const draft=Object.values(assignments).filter(name=>name===teacher).length;
+      return Math.max(0,(weeklyCounts.get(teacher)||0)-saved+draft);
+    };
     const assignments={...plan.assignments};
     const names=[...new Set(plan.rows.map(row=>row.teacher).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
     const status=el('p');status.setAttribute('role','status');
@@ -526,12 +539,12 @@ setInterval(schedule,60000);schedule();
           const recommendations=plan.teacherNames.filter(teacher=>!absent.has(teacher)).map(teacher=>{
             const lessons=plan.rows.filter(candidate=>candidate.teacher===teacher);
             const coverage=plan.rows.filter(candidate=>candidate.id!==row.id&&assignments[candidate.id]===teacher);
-            return {teacher, lessons:lessons.length, coverage:coverage.length,
+            return {teacher, lessons:lessons.length, coverage:coverage.length, weekly:weeklyLoad(teacher),
               busy:lessons.concat(coverage).some(candidate=>F.onsitePeriodsOverlap(row,candidate))};
           }).filter(candidate=>!candidate.busy).sort((a,b)=>
-            a.lessons+a.coverage-b.lessons-b.coverage||a.coverage-b.coverage||a.teacher.localeCompare(b.teacher,'ar'));
-          for(const {teacher,lessons,coverage} of recommendations){
-            field.add(new Option(teacher+' · حصصه '+lessons+' · انتظار '+coverage,teacher));
+            a.lessons+a.coverage-b.lessons-b.coverage||(weekly?a.weekly-b.weekly:0)||a.coverage-b.coverage||a.teacher.localeCompare(b.teacher,'ar'));
+          for(const {teacher,lessons,coverage,weekly:weekCount} of recommendations){
+            field.add(new Option(teacher+' · حصصه '+lessons+' · انتظار اليوم '+coverage+(weekly?' · انتظار الأسبوع '+weekCount:''),teacher));
           }
           if(!recommendations.length)field.options[0].textContent='لا يوجد معلم متاح في هذا التوقيت';
           field.value=assignments[row.id]||'';
@@ -686,6 +699,44 @@ setInterval(schedule,60000);schedule();
       content.append(form,preview,checkButton,checks,save);
     }catch(error){if(current())status.textContent='تعذّر تحميل الأسبوع القادم.';}
   }
+  function missingBatch(){
+    const current=open('متابعة روابط الحصص الناقصة');
+    if(!current)return;
+    const missing=F.todayReadiness()?.missing||[];
+    const status=node('p');status.setAttribute('role','status');
+    const fields=node('fieldset');
+    fields.append(node('legend','اختر الحصص التي تحتاج متابعة'));
+    const options=missing.map(item=>{
+      const label=node('label'), checkbox=node('input');checkbox.type='checkbox';checkbox.value=item.id;
+      label.style.display='block';label.append(checkbox,node('span',' '+item.label));fields.append(label);return checkbox;
+    });
+    const result=node('div');
+    const review=action('معاينة الرسائل',async()=>{
+      const ids=options.filter(option=>option.checked).map(option=>option.value);
+      if(!ids.length){status.textContent='اختر حصة واحدة على الأقل.';return;}
+      review.disabled=true;result.replaceChildren();
+      try{
+        const plan=await F.prepareMissingLessonReminders(ids);
+        if(!current()||options.filter(option=>option.checked).map(option=>option.value).join()!==ids.join())return;
+        status.textContent='عدد المشرفين المطابقين: '+plan.groups.length;
+        for(const group of plan.groups)result.append(node('p',group.name+' · '+group.labels.join('، ')));
+        if(plan.unresolved.length)result.append(node('p','تحتاج تحديد حساب مشرف: '+plan.unresolved.join('، ')));
+        if(!plan.groups.length)return;
+        const send=action('إرسال رسالة لكل مشرف',async()=>{
+          send.disabled=true;
+          try{
+            await F.sendMissingLessonReminders(plan);
+            if(current()){status.textContent='أُضيفت '+plan.groups.length+' رسائل إلى حسابات المشرفين.';result.replaceChildren();}
+          }catch(error){if(current()){status.textContent=error.message||'تعذّر الإرسال.';send.disabled=false;}}
+        });
+        result.append(send);
+      }catch(error){if(current())status.textContent=error.message||'تعذّر إعداد الرسائل.';}
+      finally{review.disabled=false;}
+    });
+    fields.onchange=()=>result.replaceChildren();
+    if(!options.length){content.append(node('p','لا توجد حصص تحتاج رابطًا.'));return;}
+    content.append(fields,review,status,result);
+  }
   async function weekly(){
     const current=open('ملخص حصص الانتظار للأسبوع المعروض');
     if(!current)return;
@@ -707,5 +758,5 @@ setInterval(schedule,60000);schedule();
       content.append(table);
     }catch(error){if(current())status.textContent=error.message||'تعذّر تحميل الإسنادات.';}
   }
-  root.ReadinessTools={quality,nextWeek,weekly};
+  root.ReadinessTools={quality,nextWeek,weekly,missingBatch};
 })(window);
