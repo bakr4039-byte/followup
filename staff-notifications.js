@@ -42,6 +42,16 @@
     body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere';
     body.textContent = message.body;
     content.append(body);
+    const recording = /^record-(\d{4}-\d{2}-\d{2})-([a-z0-9-]+)$/.exec(ref?.id || '');
+    if (recording) {
+      const url = new URL('index.html',root.location.href);
+      url.searchParams.set('recordWeek',recording[1]);
+      url.searchParams.set('recordLesson',recording[2]);
+      const link = document.createElement('a');
+      link.href = url.href;
+      link.textContent = 'فتح الحصة للرصد';
+      content.append(link);
+    }
   }
 
   const profileCollections = ['employeeProfiles', 'teacherProfiles', 'staffAccess', 'accountabilityRecorders'];
