@@ -207,3 +207,19 @@ test('monitors see weekly links only for teachers assigned to their monitoring s
   await assertFails(getDoc(doc(monitor,'links/'+other+'@'+week)));
   await assertFails(setDoc(doc(monitor,'links/'+owned+'@'+week),{url:'https://example.org/changed'}));
 });
+
+test('staff can record their own broadcast receipt once across devices',async()=>{
+  const path='staffNotifications/broadcast-receipt';
+  await assertSucceeds(setDoc(doc(db('admin'),path),{
+    title:'إشعار عام',body:'اختبار الاطلاع',sender:'admin',sentAt:ts()
+  }));
+  const receipt=path+'/receipts/teacher';
+  await assertFails(setDoc(doc(db('emp'),receipt),{openedAt:ts()}));
+  await assertFails(setDoc(doc(db('teacher'),'staffNotifications/missing/receipts/teacher'),{openedAt:ts()}));
+  await assertFails(setDoc(doc(db('teacher'),receipt),{openedAt:ts(),extra:true}));
+  await assertSucceeds(setDoc(doc(db('teacher'),receipt),{openedAt:ts()}));
+  await assertSucceeds(getDoc(doc(db('teacher'),receipt)));
+  await assertFails(getDoc(doc(db('emp'),receipt)));
+  await assertFails(updateDoc(doc(db('teacher'),receipt),{openedAt:ts()}));
+  await assertFails(deleteDoc(doc(db('teacher'),receipt)));
+});
