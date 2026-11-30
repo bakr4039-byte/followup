@@ -1,6 +1,6 @@
 /* school-backup.js — manual JSON backup for the manager (no Blaze plan needed).
    Adds a "النسخ الاحتياطي" card to the activity-log section. Reads the platform collections the manager can read
-   and downloads them as one JSON file. Read-only: there is no restore button on purpose. */
+   and downloads them as one JSON file. The restore preview compares document IDs without writing to Firestore. */
 (function(root){'use strict';
 if(!root.document)return;
 const $=id=>document.getElementById(id);
@@ -37,15 +37,77 @@ async function run(){
   }catch(err){say('تعذّر إنشاء النسخة: '+(err&&err.message||err));}
   finally{busy=false;if(btn)btn.disabled=false;}
 }
+const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const backupCollection=path=>CORE.includes(path)||path==='studentAttendance'||/^recordWeeks\/\d{4}-\d{2}-\d{2}\/logs$/.test(path);
+let previewRequest=0;
+async function preview(event){
+  const file=event.target.files[0];
+  const request=++previewRequest;
+  const user=firebase.auth().currentUser;
+  const output=$('bkPreviewResult'), status=$('bkPreviewStatus');
+  output.replaceChildren();
+  status.textContent='';
+  if(!file||!user||!managerMode())return;
+  const current=()=>request===previewRequest&&managerMode()&&firebase.auth().currentUser?.uid===user.uid;
+  status.textContent='جارٍ فحص النسخة الاحتياطية…';
+  try{
+    const data=JSON.parse(await file.text());
+    if(!current())return;
+    if(!record(data)||data.project!=='alsahafa-followup'||!record(data.collections)||
+       typeof data.exportedAt!=='string'||!Number.isFinite(Date.parse(data.exportedAt)))throw Error('اختر ملف JSON صُدّر من هذه المنصة.');
+    const groups=Object.entries(data.collections);
+    if(groups.some(([path,docs])=>!backupCollection(path)||!record(docs)||
+      Object.entries(docs).some(([id,value])=>!id||id==='.'||id==='..'||id.includes('/')||!record(value)))){
+      throw Error('يحتوي الملف على مجموعات أو سجلات بتنسيق غير صالح.');
+    }
+    const list=document.createElement('ul');
+    const db=firebase.firestore();
+    for(const [path,docs] of groups){
+      if(!current())return;
+      const ids=Object.keys(docs);
+      const item=document.createElement('li');
+      item.textContent=path+' · '+ids.length+' في النسخة';
+      try{
+        if(ids.length){
+          const live=await db.collection(path).get({source:'server'});
+          const present=new Set(live.docs.map(doc=>doc.id));
+          const matched=ids.filter(id=>present.has(id)).length;
+          item.textContent+=' · '+matched+' موجود بالمعرّف · '+(ids.length-matched)+' غير موجود';
+        }
+      }catch(error){item.textContent+=' · تعذّرت المقارنة مع البيانات الحالية';}
+      list.append(item);
+    }
+    if(!current())return;
+    const skipped=Array.isArray(data.skipped)?data.skipped.length:0;
+    const largeSkipped=Array.isArray(data.largeSkipped)?data.largeSkipped.length:0;
+    const count=groups.reduce((total,[,docs])=>total+Object.keys(docs).length,0);
+    const stamp=new Intl.DateTimeFormat('ar-SA',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Riyadh',calendar:'gregory'}).format(new Date(data.exportedAt));
+    status.textContent='تاريخ النسخة '+stamp+' · '+count+' سجلًا في '+groups.length+' مجموعة · '+skipped+' مجموعات تعذّر تصديرها · '+largeSkipped+' سجلات كبيرة مستبعدة.';
+    output.replaceChildren(list);
+  }catch(error){
+    if(current())status.textContent=error instanceof SyntaxError?'تعذّرت قراءة الملف. اختر نسخة احتياطية بصيغة JSON.':error.message;
+  }
+}
+function clearPreview(){
+  previewRequest++;
+  if($('bkPreviewFile'))$('bkPreviewFile').value='';
+  if($('bkPreviewStatus'))$('bkPreviewStatus').textContent='';
+  if($('bkPreviewResult'))$('bkPreviewResult').replaceChildren();
+}
 function tick(){
   const host=$('schoolSection-audit');if(!host)return;
   let card=$('auBackup');
-  if(!managerMode()){if(card)card.hidden=true;return;}
+  if(!managerMode()){if(card&&!card.hidden){card.hidden=true;clearPreview();}return;}
   if(!card){
     card=document.createElement('details');card.id='auBackup';card.className='au-backup';
     card.innerHTML='<summary>النسخ الاحتياطي</summary><p>تنزيل نسخة من بيانات المنصة في ملف JSON واحد: الإعدادات والإعلانات والإذاعة والنماذج والزيارات والخطط والحسابات والتكليفات والمساءلات وسجل العمليات. يُنصح بتنزيلها أسبوعيًا وحفظها في مكان آمن، لأنها تحتوي بيانات شخصية.</p>'+
-      '<label class="au-chk"><input type="checkbox" id="bkBig"> تضمين حضور الطلاب ورصد الحصص لآخر 16 أسبوعًا ونسخ ملفات PDF المرفوعة (حجم كبير)</label><button type="button" id="bkRun">تنزيل نسخة احتياطية</button><p id="bkStatus" role="status"></p>';
+      '<label class="au-chk"><input type="checkbox" id="bkBig"> تضمين حضور الطلاب ورصد الحصص لآخر 16 أسبوعًا ونسخ ملفات PDF المرفوعة (حجم كبير)</label><button type="button" id="bkRun">تنزيل نسخة احتياطية</button><p id="bkStatus" role="status"></p>'+
+      '<h3>معاينة النسخة قبل الاستعادة</h3><p>المقارنة تعتمد على معرّف السجل فقط. هذه المعاينة لا تُغيّر بيانات المنصة.</p>'+
+      '<label>ملف النسخة الاحتياطية <input type="file" id="bkPreviewFile" accept=".json,application/json"></label>'+
+      '<p id="bkPreviewStatus" role="status"></p><div id="bkPreviewResult"></div>';
     host.append(card);$('bkRun').addEventListener('click',run);
+    $('bkPreviewFile').addEventListener('change',preview);
+    firebase.auth().onAuthStateChanged(clearPreview);
     const css=document.createElement('style');css.textContent='.au-backup{background:#fff;border:1px solid #dae5df;border-radius:14px;padding:12px 16px;margin-top:14px}.au-backup summary{font-weight:700;color:#123e36;cursor:pointer}.au-backup p{color:#5b6b66;font-size:14px}.au-chk{display:flex;gap:6px;align-items:center;margin:8px 0}.au-backup button{font:inherit;padding:7px 12px;border:1px solid #17624d;border-radius:8px;background:#17624d;color:#fff;cursor:pointer}.au-backup button:disabled{opacity:.6}';document.head.append(css);
   }
   if(card.hidden)card.hidden=false;

@@ -521,11 +521,17 @@ setInterval(schedule,60000);schedule();
           label.style.display='block';
           const field=el('select');
           field.add(new Option('تحتاج معلم انتظار',''));
-          for(const teacher of [...plan.teacherNames].sort((a,b)=>a.localeCompare(b,'ar')).filter(other=>!absent.has(other))){
-            const conflict=plan.rows.some(candidate=>F.onsitePeriodsOverlap(row,candidate)&&
-              (candidate.teacher===teacher&&!absent.has(teacher)||candidate.id!==row.id&&assignments[candidate.id]===teacher));
-            if(!conflict)field.add(new Option(teacher,teacher));
+          const recommendations=plan.teacherNames.filter(teacher=>!absent.has(teacher)).map(teacher=>{
+            const lessons=plan.rows.filter(candidate=>candidate.teacher===teacher);
+            const coverage=plan.rows.filter(candidate=>candidate.id!==row.id&&assignments[candidate.id]===teacher);
+            return {teacher, lessons:lessons.length, coverage:coverage.length,
+              busy:lessons.concat(coverage).some(candidate=>F.onsitePeriodsOverlap(row,candidate))};
+          }).filter(candidate=>!candidate.busy).sort((a,b)=>
+            a.lessons+a.coverage-b.lessons-b.coverage||a.coverage-b.coverage||a.teacher.localeCompare(b.teacher,'ar'));
+          for(const {teacher,lessons,coverage} of recommendations){
+            field.add(new Option(teacher+' · حصصه '+lessons+' · انتظار '+coverage,teacher));
           }
+          if(!recommendations.length)field.options[0].textContent='لا يوجد معلم متاح في هذا التوقيت';
           field.value=assignments[row.id]||'';
           field.onchange=()=>{if(field.value)assignments[row.id]=field.value;else delete assignments[row.id];refresh()};
           label.append(field);
