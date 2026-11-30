@@ -174,6 +174,178 @@
       ? international : '';
   }
 
+  function scheduleWhatsApp() {
+    const owner = auth.currentUser?.uid;
+    if (!owner || !send || send.hidden) return;
+    show('واتساب الحصص والمناوبات');
+    const form = document.createElement('form');
+    form.innerHTML = '<label>تاريخ الجدول <input type="date" name="day" required></label> ' +
+      '<label>المحتوى <select name="kind"><option value="all">الحصص والمناوبات</option><option value="lessons">الحصص فقط</option><option value="duties">المناوبات فقط</option></select></label> ' +
+      '<button type="submit">تجهيز الرسائل</button><p role="status"></p>';
+    const results = document.createElement('section');
+    const date = form.elements.day;
+    const status = form.querySelector('[role="status"]');
+    const submit = form.querySelector('button');
+    const parts = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Riyadh', year:'numeric', month:'2-digit', day:'2-digit'}).formatToParts(new Date());
+    date.value = ['year','month','day'].map(type => parts.find(part => part.type === type).value).join('-');
+    content.append(form, results);
+    function clear() { results.replaceChildren(); status.textContent = ''; }
+    form.addEventListener('change', clear);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      clear();
+      const selected = date.value;
+      const selectedKind = form.elements.kind.value;
+      const dayDate = new Date(selected + 'T12:00:00Z');
+      const day = dayDate.getUTCDay();
+      if (!Number.isInteger(day)) { status.textContent = 'اختر تاريخًا صحيحًا.'; return; }
+      if (day > 4) { status.textContent = 'اليوم المحدد خارج أيام الدوام.'; return; }
+      const sunday = new Date(dayDate);
+      sunday.setUTCDate(sunday.getUTCDate() - day);
+      const week = sunday.toISOString().slice(0, 10);
+      submit.disabled = true;
+      status.textContent = 'جارٍ قراءة الجداول المعتمدة…';
+      try {
+        const T = root.SchoolTimetable;
+        const D = root.DutyFields;
+        const W = root.WrittenDuties;
+        const manager = root.__FUACC;
+        if (!T || !root.WeekModes || !manager) throw Error('تعذّر تحميل وحدات الجدول. حدّث الصفحة.');
+        const get = path => db.doc(path).get({source:'server'});
+        const modeDoc = await get('weekModes/' + week);
+        const mode = root.WeekModes.dayMode({[week]: modeDoc.data()}, week, day);
+        if (mode === 'holiday') { status.textContent = 'اليوم المحدد إجازة في جدول المدرسة.'; return; }
+        const lessonsNeeded = selectedKind !== 'duties';
+        const dutiesNeeded = selectedKind !== 'lessons' && mode === 'onsite';
+        const [teacherList, employeeList, onsite, substitutions, dutyDoc, phoneDoc] = await Promise.all([
+          db.collection('teacherProfiles').where('active','==',true).get({source:'server'}),
+          dutiesNeeded ? db.collection('employeeProfiles').where('active','==',true).get({source:'server'}) : null,
+          lessonsNeeded && mode === 'onsite' ? get('config/subs-onsite-data') : null,
+          lessonsNeeded && mode === 'remote' ? get('config/subs-' + week) : null,
+          dutiesNeeded ? get('config/subs-duty-written') : null,
+          get('config/phones')
+        ]);
+        if (!dialog.open || !form.isConnected || auth.currentUser?.uid !== owner || date.value !== selected || form.elements.kind.value !== selectedKind) return;
+
+        const notes = [];
+        const names = new Map();
+        function account(name) {
+          if (!names.has(name)) names.set(name, {name, lessons:[], duties:[], phones:new Set()});
+          return names.get(name);
+        }
+        const roster = new Map();
+        const configuredPhones = phoneDoc.data()?.phones || {};
+        for (const profile of [...teacherList.docs, ...(employeeList?.docs || [])]) {
+          const data = profile.data();
+          if (data.loginDisabled || !(data.scheduleName || data.name)) continue;
+          const name = data.scheduleName || data.name;
+          const person = account(name);
+          const phone = [data.phone, data.mobile, configuredPhones[name]].map(normalizeWhatsAppNumber).find(Boolean);
+          if (phone) person.phones.add(phone);
+          for (const alias of [name, data.name].filter(Boolean)) {
+            const key = D ? D.norm(alias) : T.norm(alias);
+            if (!roster.has(key)) roster.set(key, new Set());
+            roster.get(key).add(name);
+          }
+        }
+        function resolve(name) {
+          if (names.has(name)) return account(name);
+          const matched = roster.get(D ? D.norm(name) : T.norm(name));
+          return account(matched?.size === 1 ? [...matched][0] : name);
+        }
+        const plan = onsite?.data();
+        if (lessonsNeeded && mode === 'onsite' && !Array.isArray(plan?.lessons)) notes.push('جدول الحصص الحضورية غير متاح لهذا الاختيار.');
+        if (lessonsNeeded) {
+          const lessons = mode === 'onsite' ? T.onsiteSessions(plan) : T.remoteSessions(manager.S);
+          const replacements = substitutions?.data()?.map || {};
+          for (const lesson of lessons.filter(item => item.day === day).sort((a,b) => a.period-b.period)) {
+            const substitute = replacements[lesson.id]?.t;
+            const name = substitute || lesson.teacher;
+            if (!name) continue;
+            const classId = lesson.classIds[0];
+            const line = 'الحصة ' + lesson.period + ' | ' + lesson.subject + ' | ' +
+              T.classLabel(mode,classId,plan) + ' | ' + (T.periodTime(mode,lesson.period,classId) || 'الوقت غير محدد') +
+              (substitute ? ' | انتظار' : '');
+            resolve(name).lessons.push(line);
+          }
+        }
+        if (dutiesNeeded) {
+          if (!D || !W) throw Error('تعذّر تحميل وحدة المناوبات. حدّث الصفحة.');
+          if (dutyDoc.exists) {
+            const board = W.decode(dutyDoc.data());
+            const number = D.activeWeek(board, dayDate);
+            if (number === null) notes.push('لا توجد مناوبات منشورة للأسبوع المحدد.');
+            else {
+              const cells = [
+                ...D.cells(board,{type:'weekly',week:number,shift:'all'}),
+                ...D.cells(board,{type:'recess',week:number,day,grade:'all'})
+              ];
+              let unresolved = 0;
+              for (const cell of cells) {
+                if (!cell.canonical) { if (cell.person?.name) unresolved++; continue; }
+                const time = T.onsiteDutyTime(cell.part) || cell.time;
+                resolve(cell.canonical).duties.push(cell.title + ' | ' + cell.place + (time ? ' | ' + time : ''));
+              }
+              if (unresolved) notes.push('مناوبات تحتاج ربط أسماء قبل إرسالها: ' + unresolved);
+            }
+          } else notes.push('جدول المناوبات غير منشور.');
+        } else if (selectedKind !== 'lessons') notes.push('اليوم عن بُعد، والمناوبات الحضورية غير مضمّنة.');
+
+        const recipients = [...names.values()].filter(person => person.lessons.length || person.duties.length)
+          .sort((a,b) => a.name.localeCompare(b.name,'ar'));
+        const ready = recipients.filter(person => person.phones.size === 1).length;
+        status.textContent = 'جاهزة: ' + ready + ' · تحتاج مراجعة رقم: ' + (recipients.length-ready);
+        for (const note of notes) {
+          const p = document.createElement('p');
+          p.textContent = note;
+          results.append(p);
+        }
+        for (const person of recipients) {
+          const card = document.createElement('article');
+          card.style.cssText = 'border-top:1px solid #bedad0;padding:10px 0';
+          const heading = document.createElement('h3');
+          heading.textContent = person.name;
+          const preview = document.createElement('details');
+          const label = document.createElement('summary');
+          label.textContent = 'معاينة الرسالة';
+          const body = document.createElement('p');
+          body.style.whiteSpace = 'pre-wrap';
+          const message = ['السلام عليكم ورحمة الله وبركاته،', person.name + '،', 'جدولكم ليوم ' + selected + ' (' + (mode === 'onsite' ? 'حضوري' : 'عن بُعد') + ')',
+            ...(person.lessons.length ? ['', 'الحصص', ...new Set(person.lessons)] : []),
+            ...(person.duties.length ? ['', 'المناوبات', ...new Set(person.duties)] : []),
+            '', 'ثانوية الصحافة الأهلية'].join('\n');
+          body.textContent = message;
+          preview.append(label,body);
+          card.append(heading,preview);
+          if (person.phones.size === 1) {
+            const button = action('فتح واتساب', () => {
+              if (auth.currentUser?.uid !== owner || send.hidden) return;
+              root.open('https://wa.me/' + [...person.phones][0] + '?text=' + encodeURIComponent(message), '_blank', 'noopener,noreferrer');
+              button.textContent = 'فتح واتساب مرة أخرى';
+            });
+            card.append(button);
+          } else {
+            const warning = document.createElement('p');
+            warning.textContent = person.phones.size ? 'أكثر من رقم مطابق. راجع بيانات المنسوب.' : 'لم يُعثر على رقم جوال مطابق.';
+            card.append(warning);
+          }
+          results.append(card);
+        }
+      } catch (error) {
+        status.textContent = error.code ? 'تعذّر قراءة الجدول. تحقق من الاتصال والصلاحيات.' : error.message;
+      } finally {
+        submit.disabled = false;
+      }
+    };
+  }
+
+  const scheduleButton = send && action('واتساب الحصص والمناوبات', scheduleWhatsApp);
+  if (scheduleButton) {
+    scheduleButton.className = send.className;
+    scheduleButton.hidden = true;
+    send.after(scheduleButton);
+  }
+
   function composeWhatsApp() {
     if (!auth.currentUser || !send || send.hidden) return;
     show('إرسال واتساب يدوي');
@@ -306,7 +478,7 @@
       stop = null;
       if (dialog.open) dialog.close();
       content.replaceChildren();
-      if (send) { send.hidden = true; reportButton.hidden = true; whatsappButton.hidden = true; }
+      if (send) { send.hidden = true; reportButton.hidden = true; whatsappButton.hidden = true; scheduleButton.hidden = true; }
       root.ActionReminders.set('staff-broadcasts', []);
       root.ActionReminders.set('staff-inbox', []);
       await root.StaffPush.accountChanged(user).catch(() => {});
@@ -341,7 +513,7 @@
       stop = () => { unsubscribeBroadcasts(); unsubscribeInbox(); };
       if (!send) return;
       const access = await db.doc('staffAccess/' + user.uid).get().catch(() => null);
-      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; whatsappButton.hidden = false; }
+      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; whatsappButton.hidden = false; scheduleButton.hidden = false; }
     });
   }
   start();
