@@ -35,8 +35,135 @@
     content.append(body);
   }
 
+  const profileCollections = ['employeeProfiles', 'teacherProfiles', 'staffAccess', 'accountabilityRecorders'];
+  const dateFormat = new Intl.DateTimeFormat('ar-SA', {
+    calendar: 'gregory', dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh'
+  });
+
+  function action(label, handler) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.onclick = handler;
+    return button;
+  }
+
+  const printStyle = document.createElement('style');
+  printStyle.textContent = '#staffNotificationPrint{display:none}@media print{body>*{display:none!important}body>#staffNotificationPrint{display:block!important;color:#111;background:#fff}html,body{overflow:visible!important;height:auto!important}#staffNotificationPrint article{break-inside:avoid}}';
+  document.head.append(printStyle);
+
+  function printHistory(report) {
+    const copy = report.cloneNode(true);
+    copy.id = 'staffNotificationPrint';
+    copy.dir = 'rtl';
+    document.getElementById(copy.id)?.remove();
+    document.body.append(copy);
+    root.addEventListener('afterprint', () => copy.remove(), {once:true});
+    root.print();
+  }
+
+  async function readHistory(path, recipient, turn) {
+    const query = db.collection(path).orderBy('sentAt', 'desc').limit(40);
+    const records = [];
+    let cursor;
+    while (turn === generation) {
+      const page = await (cursor ? query.startAfter(cursor) : query).get({source:'server'});
+      records.push(...page.docs.map(doc => ({...doc.data(), recipient})));
+      if (page.size < 40) break;
+      cursor = page.docs.at(-1);
+    }
+    return records;
+  }
+
+  async function history(manager) {
+    const user = auth.currentUser;
+    if (!user || (manager && (!send || send.hidden))) return;
+    const turn = generation;
+    const heading = manager ? 'تقرير الإشعارات المرسلة' : 'سجل الإشعارات الواردة';
+    show(heading);
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.textContent = 'جارٍ تحميل الإشعارات…';
+    content.append(status);
+
+    try {
+      const recipients = new Map();
+      if (manager) {
+        const profiles = await Promise.all(profileCollections.map(path => db.collection(path).get({source:'server'})));
+        for (const list of profiles) {
+          for (const doc of list.docs) {
+            const profile = doc.data();
+            const name = profile.name || profile.displayName || profile.username;
+            if (name || !recipients.has(doc.id)) recipients.set(doc.id, name || 'حساب منسوب');
+          }
+        }
+        if (!recipients.has(user.uid)) recipients.set(user.uid, 'مدير المدرسة');
+      } else {
+        recipients.set(user.uid, 'إشعار خاص لك');
+      }
+      const records = await readHistory(collection, 'جميع المنسوبين', turn);
+      const accounts = [...recipients];
+      for (let offset = 0; offset < accounts.length; offset += 8) {
+        if (turn !== generation || !status.isConnected || !dialog.open) return;
+        const batch = await Promise.all(accounts.slice(offset, offset + 8).map(([uid, name]) =>
+          readHistory('staffInbox/' + uid + '/messages', name, turn)));
+        for (const messages of batch) records.push(...messages);
+      }
+      if (turn !== generation || !status.isConnected || !dialog.open) return;
+      records.sort((a, b) => (b.sentAt?.toMillis() || 0) - (a.sentAt?.toMillis() || 0));
+      if (!records.length) {
+        status.textContent = 'لا توجد رسائل محفوظة.';
+        return;
+      }
+      const report = document.createElement('section');
+      const title = document.createElement('h2');
+      title.textContent = heading;
+      report.append(title);
+      for (const message of records) {
+        const entry = document.createElement('article');
+        entry.style.cssText = 'border-block-end:1px solid #bedad0;padding:10px 0;overflow-wrap:anywhere';
+        const subject = document.createElement('h3');
+        subject.textContent = message.title;
+        const details = document.createElement('p');
+        const date = message.sentAt?.toDate();
+        details.textContent = message.recipient + (date ? ' · ' + dateFormat.format(date) : '');
+        const body = document.createElement('p');
+        body.style.whiteSpace = 'pre-wrap';
+        body.textContent = message.body;
+        entry.append(subject, details, body);
+        report.append(entry);
+      }
+      status.textContent = 'عدد الرسائل: ' + records.length;
+      if (manager) content.append(action('طباعة التقرير', () => printHistory(report)));
+      content.append(report);
+    } catch (error) {
+      if (turn === generation && status.isConnected) {
+        status.textContent = 'تعذّر تحميل السجل. تحقق من الاتصال وحاول مرة أخرى.';
+      }
+    }
+  }
+
+  const reportButton = send && action('تقرير الإشعارات المرسلة', () => history(true));
+  if (reportButton) {
+    reportButton.className = send.className;
+    reportButton.hidden = true;
+    send.after(reportButton);
+  }
+
+  const inboxButton = action('سجل الرسائل الواردة', () => {
+    const mobileDialog = inboxButton.closest('dialog');
+    if (mobileDialog?.open) mobileDialog.close();
+    history(false);
+  });
+  inboxButton.className = 'nc-enable';
+  new MutationObserver(() => {
+    const panel = document.getElementById('notifyPanel');
+    if (panel && auth?.currentUser && inboxButton.parentElement !== panel) panel.prepend(inboxButton);
+    if (!auth?.currentUser && inboxButton.isConnected) inboxButton.remove();
+  }).observe(document.body, {childList:true, subtree:true});
+
   async function loadRecipients(select) {
-    const sources = ['employeeProfiles', 'teacherProfiles', 'staffAccess', 'accountabilityRecorders'];
+    const sources = profileCollections;
     const lists = await Promise.all(sources.map(path => db.collection(path).where('active', '==', true).get()));
     const recipients = new Map();
     const disabled = new Set();
@@ -123,7 +250,7 @@
       stop = null;
       if (dialog.open) dialog.close();
       content.replaceChildren();
-      if (send) send.hidden = true;
+      if (send) { send.hidden = true; reportButton.hidden = true; }
       root.ActionReminders.set('staff-broadcasts', []);
       root.ActionReminders.set('staff-inbox', []);
       await root.StaffPush.accountChanged(user).catch(() => {});
@@ -158,7 +285,7 @@
       stop = () => { unsubscribeBroadcasts(); unsubscribeInbox(); };
       if (!send) return;
       const access = await db.doc('staffAccess/' + user.uid).get().catch(() => null);
-      if (turn === generation && access?.data()?.active === true && access.data().role === -1) send.hidden = false;
+      if (turn === generation && access?.data()?.active === true && access.data().role === -1) { send.hidden = false; reportButton.hidden = false; }
     });
   }
   start();
