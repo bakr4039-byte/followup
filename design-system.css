@@ -115,3 +115,53 @@ canvas.as-pad,.acc-sign canvas{background-color:#fff;border:1.5px dashed var(--a
 .tt-grid .tt-break{background:var(--warn-soft);color:var(--warn)}
 .tt-grid .tt-break.tt-prayer{background:var(--ok-soft);color:var(--ok)}
 .tt-grid thead .tt-break small{color:inherit;opacity:.85}
+
+.daily-context {
+  color: var(--ink, #123e36);
+  background: var(--accent-soft, #e9f6ef);
+  border: 1px solid var(--line, #c2d9cd);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+.daily-work {
+  margin-block: 15px;
+  padding: clamp(12px, 2vw, 22px);
+  border: 1px solid var(--line, #c2d9cd);
+  border-radius: 16px;
+  background: var(--surface, #fff);
+}
+.daily-work h2 { margin-block: 0 8px; }
+.daily-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.daily-filters button[aria-pressed="true"] {
+  background: #186253;
+  color: #fff;
+  border-color: #186253;
+}
+.daily-task-list { list-style: none; padding: 0; margin-block-end: 0; }
+.daily-task-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding-block: 8px;
+  border-block-start: 1px solid var(--line, #c2d9cd);
+}
+.daily-task-list small { display: block; color: var(--muted, #49635a); }
+.daily-state { border-radius: 999px; padding: 4px 9px; background: #e9efed; color: #234337; }
+.daily-state[data-state="missing"] { background: #fff0d4; color: #704610; }
+.daily-state[data-state="done"] { background: #dff3e6; color: #165139; }
+.weekly-report-filters {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 21;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #c2d9cd);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+}
+.weekly-report-filters h2 { margin-block: 0 6px; }
+@media (max-width: 600px) {
+  .daily-task-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .daily-task-list li > span:first-child { grid-column: 1 / -1; }
+  .weekly-report-filters .filters { max-height: 42vh; overflow: auto; }
+}
