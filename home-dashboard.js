@@ -58,7 +58,7 @@ function ensure(){
       return;
     }
     const operation=e.target.closest('[data-operation]');
-    if(operation){const id=operation.dataset.operation;if(['followup','daily','readiness','personnel','accountAudit','scheduleAudit','scheduleEdition'].includes(id))root.ManagerOperations?.[id]?.();return}
+    if(operation){const id=operation.dataset.operation;if(['followup','daily','readiness','personnel','accountAudit','scheduleAudit','scheduleEdition','lessonExceptions'].includes(id))root.ManagerOperations?.[id]?.();return}
     const reminder=e.target.closest('[data-remind]');
     if(reminder){root.ManagerOperations?.remindLesson(reminder.dataset.remind);return}
     const overdue=e.target.closest('[data-overdue]');
@@ -95,7 +95,8 @@ const OPERATIONS = [
   ['personnel','ملف المنسوب'],
   ['accountAudit','تدقيق الحسابات والجداول'],
   ['scheduleAudit','سجل تغييرات الجدول'],
-  ['scheduleEdition','إصدارات الجدول المعتمدة']
+  ['scheduleEdition','إصدارات الجدول المعتمدة'],
+  ['lessonExceptions','استثناءات الحصص عن بُعد']
 ];
 function homeButton(show){
   const links=document.querySelector('.school-sidebar-links');if(!links)return;
@@ -624,7 +625,54 @@ setInterval(schedule,60000);schedule();
       content.append(publish);
     }catch(error){if(ui.current())ui.status.textContent='تعذّر تحميل إصدارات الجدول.';}
   }
-  root.ManagerOperations = {remindLesson, followup:() => showFollowup(false), daily:() => showFollowup(true), readiness:showReadiness,personnel,accountAudit,scheduleAudit,scheduleEdition};
+  async function lessonExceptions(){
+    const ui=open('استثناءات الحصص عن بُعد');
+    if(!ui)return;
+    try{
+      const plan=await F.lessonExceptionPlan();
+      if(!ui.current())return;
+      if(!plan.rows.length){ui.status.textContent='لا توجد حصص في اليوم المعروض.';return;}
+      const label=(name,field)=>{const item=node('label',name+' ');item.style.display='block';item.append(field);return item;};
+      const field=node('select');
+      const labels={normal:'حسب الجدول',cancelled:'ملغاة',deferred:'مؤجلة لوقت لاحق في اليوم نفسه',merged:'مدمجة'};
+      for(const row of plan.rows)field.add(new Option(row.label+(row.exception?' · '+labels[row.exception.kind]:''),row.id));
+      const form=node('div');
+      ui.status.textContent='اليوم المحدد في الجدول · أسبوع '+plan.week;
+      function draw(){
+        const row=plan.rows.find(item=>item.id===field.value);
+        if(!row)return;
+        const kind=node('select'), target=node('select'), start=node('input'), end=node('input'), note=node('textarea');
+        Object.entries(labels).forEach(([key,name])=>kind.add(new Option(name,key)));
+        kind.value=row.exception?.kind||'normal';
+        start.type=end.type='time';[start.value,end.value]=row.range;
+        note.maxLength=200;note.rows=2;note.value=row.exception?.note||'';
+        target.add(new Option('اختر الحصة المستقبلة',''));
+        for(const other of plan.rows.filter(item=>item.id!==row.id&&item.group===row.group&&!['cancelled','merged'].includes(item.exception?.kind))){
+          target.add(new Option(other.label,other.id));
+        }
+        target.value=row.exception?.target||'';
+        const startLabel=label('البداية الجديدة',start),endLabel=label('النهاية الجديدة',end),targetLabel=label('دمج مع',target);
+        const refresh=()=>{startLabel.hidden=endLabel.hidden=kind.value!=='deferred';targetLabel.hidden=kind.value!=='merged';};
+        kind.onchange=refresh;refresh();
+        const save=button('اعتماد حالة الحصة',async()=>{
+          if(save.disabled||!ui.current())return;
+          save.disabled=true;
+          try{
+            const text=row.label+'\n'+labels[kind.value]+(kind.value==='deferred'?' · '+start.value+' – '+end.value:
+              kind.value==='merged'?' · '+target.selectedOptions[0]?.text:'');
+            if(!await root.UIKit.confirm(text,{ok:'اعتماد'}))return;
+            if(!ui.current()||field.value!==row.id)return;
+            await F.saveLessonException(plan,row,kind.value,[start.value,end.value],target.value,note.value.trim());
+            if(ui.current())await lessonExceptions();
+          }catch(error){if(ui.current())ui.status.textContent=error.message||'تعذّر حفظ حالة الحصة.';}
+          finally{save.disabled=false;}
+        });
+        form.replaceChildren(label('الحالة',kind),startLabel,endLabel,targetLabel,label('ملاحظة',note),save);
+      }
+      field.onchange=draw;content.append(label('الحصة',field),form);draw();
+    }catch(error){if(ui.current())ui.status.textContent=error.message||'تعذّر فتح استثناءات الحصص.';}
+  }
+  root.ManagerOperations = {remindLesson, followup:() => showFollowup(false), daily:() => showFollowup(true), readiness:showReadiness,personnel,accountAudit,scheduleAudit,scheduleEdition,lessonExceptions};
   root.firebase?.auth().onAuthStateChanged(() => {
     request++;
     if (dialog?.open) dialog.close();
@@ -652,12 +700,13 @@ setInterval(schedule,60000);schedule();
       document.body.append(dialog);
     }
     const absent=new Set(plan.absent);
-    const duties=F.todayReadiness()?.duties?.assignments||[];
+    const duties=plan.duties||[];
+    const dutyCoverage={...plan.dutyCoverage};
     let weekly;
     try{weekly=await F.weeklyCoverage();}catch(error){weekly=null;}
     const currentPlan=F.onsiteCoveragePlan();
     if(!currentPlan||currentPlan.week!==plan.week||currentPlan.day!==plan.day)return;
-    if(JSON.stringify(currentPlan.assignments)!==JSON.stringify(plan.assignments)||JSON.stringify(currentPlan.absent)!==JSON.stringify(plan.absent))return;
+    if(JSON.stringify(currentPlan.assignments)!==JSON.stringify(plan.assignments)||JSON.stringify(currentPlan.absent)!==JSON.stringify(plan.absent)||JSON.stringify(currentPlan.dutyCoverage)!==JSON.stringify(plan.dutyCoverage))return;
     const weeklyCounts=new Map((weekly?.rows||[]).map(row=>[row.name,row.onsite+row.remote]));
     const weeklyLoad=teacher=>{
       const saved=Object.values(plan.assignments).filter(name=>name===teacher).length;
@@ -665,7 +714,7 @@ setInterval(schedule,60000);schedule();
       return Math.max(0,(weeklyCounts.get(teacher)||0)-saved+draft);
     };
     const assignments={...plan.assignments};
-    const names=[...new Set(plan.rows.map(row=>row.teacher).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
+    const names=[...new Set([...plan.rows.map(row=>row.teacher),...duties.map(row=>row.original)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
     const status=el('p');status.setAttribute('role','status');
     const rows=el('section');
     const field=el('label','سجّل المعلم الغائب ');
@@ -684,9 +733,21 @@ setInterval(schedule,60000);schedule();
         group.append(el('h3',name),button('إلغاء تسجيل الغياب',()=>{
           absent.delete(name);
           for(const row of plan.rows.filter(row=>row.teacher===name))delete assignments[row.id];
+          for(const duty of duties.filter(item=>item.original===name))delete dutyCoverage[duty.key];
           refresh();
         }));
-        for(const duty of duties.filter(item=>item.name===name))group.append(el('p','مناوبة تحتاج مراجعة التغطية · '+duty.label));
+        for(const duty of duties.filter(item=>item.original===name)){
+          const label=el('label','تغطية المناوبة لهذا اليوم · '+duty.title+' · '+duty.place+' ');
+          label.style.display='block';
+          const select=el('select');select.add(new Option('بلا بديل',''));
+          for(const candidate of (plan.dutyRoster||[]).filter(candidate=>!absent.has(candidate)).sort((a,b)=>a.localeCompare(b,'ar'))){
+            if(!duties.some(other=>other.key!==duty.key&&other.part===duty.part&&(dutyCoverage[other.key]||other.original)===candidate))
+              select.add(new Option(candidate,candidate));
+          }
+          select.value=dutyCoverage[duty.key]||'';
+          select.onchange=()=>{if(select.value)dutyCoverage[duty.key]=select.value;else delete dutyCoverage[duty.key];refresh();};
+          label.append(select);group.append(label);
+        }
         for(const row of plan.rows.filter(row=>row.teacher===name)){
           const label=el('label',row.subject+' · '+row.classLabel+' · الحصة '+row.period+' ');
           label.style.display='block';
@@ -713,23 +774,25 @@ setInterval(schedule,60000);schedule();
       if(!absent.size)rows.append(el('p','لم يُسجّل غياب معلمين لهذا اليوم.'));
     }
     field.append(select);
-    const add=button('إضافة',()=>{if(!select.value)return;absent.add(select.value);for(const id of Object.keys(assignments))if(assignments[id]===select.value)delete assignments[id];refresh()});
+    const add=button('إضافة',()=>{if(!select.value)return;absent.add(select.value);for(const id of Object.keys(assignments))if(assignments[id]===select.value)delete assignments[id];for(const id of Object.keys(dutyCoverage))if(dutyCoverage[id]===select.value)delete dutyCoverage[id];refresh()});
     let reviewed='';
     const save=button('معاينة الغياب والإسناد',async()=>{
-      const revision=JSON.stringify([[...absent],assignments]);
+      const revision=JSON.stringify([[...absent],assignments,dutyCoverage]);
       if(reviewed!==revision){
         reviewed=revision;
         const changes=plan.rows.filter(row=>plan.assignments[row.id]!==assignments[row.id]);
         status.textContent='الغياب: '+([...absent].join('، ')||'لا يوجد')+' | '+(changes.map(row=>
           row.subject+' · '+row.classLabel+' · '+(root.SchoolTimetable?.periodTime('onsite',row.period,row.classId)||'الحصة '+row.period)+' · '+(plan.assignments[row.id]||'بلا بديل')+' ← '+(assignments[row.id]||'بلا بديل')
         ).join(' | ')||'لا توجد تغييرات في إسناد الحصص.');
-        if(changes.length)status.textContent+=' | سيُشعَر البدلاء السابقون والجدد عند مطابقة حساباتهم.';
+        const dutyChanges=duties.filter(duty=>plan.dutyCoverage[duty.key]!==dutyCoverage[duty.key]);
+        for(const duty of dutyChanges)status.textContent+=' | '+duty.title+' · '+duty.place+' · '+(plan.dutyCoverage[duty.key]||duty.original||'بلا بديل')+' ← '+(dutyCoverage[duty.key]||duty.original||'بلا بديل');
+        if(changes.length||dutyChanges.length)status.textContent+=' | سيُشعَر البدلاء السابقون والجدد عند مطابقة حساباتهم.';
         save.textContent='اعتماد الغياب والإسناد';
         return;
       }
       save.disabled=true;
       try{
-        await F.saveOnsiteCoverage(plan,[...absent],assignments);
+        await F.saveOnsiteCoverage(plan,[...absent],assignments,dutyCoverage);
         dialog.close();
       }catch(error){status.textContent=error.message||'تعذّر الحفظ.';save.disabled=false}
     });

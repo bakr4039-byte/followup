@@ -101,7 +101,8 @@ function gridHtml(type,sessions,data){
   const body=DAYS.map((d,di)=>'<tr><th>'+d+'</th>'+layout.map(c=>{
     if(typeof c==='object')return di===0?'<td class="tt-break tt-'+c.k+'" rowspan="'+DAYS.length+'"><span>'+c.b+'</span></td>':'';
     const here=sessions.filter(s=>s.day===di&&s.period===c);
-    return '<td class="tt-cell">'+(here.length?here.map(s=>'<b>'+esc(s.subject)+'</b><small>'+esc(teacherSel?s.classIds.map(id=>classLabel(type,id,data)).join('، '):s.teacher)+'</small>'+(type==='remote'&&F.state.lessonTimes?.[F.state.week]?.[s.id]?'<small>'+esc(periodTime(type,s.period,s.classIds[0],F.state.lessonTimes[F.state.week][s.id]))+'</small>':'')+(teacherSel&&type==='onsite'?'<small>'+esc(periodTime(type,s.period,s.classIds[0]))+'</small>':'')).join('<hr>'):'<span class="tt-empty">—</span>')+'</td>'}).join('')+'</tr>').join('');
+    const status=s=>type==='remote'?({'cancelled':'ملغاة','merged':'مدمجة','deferred':'مؤجلة'})[F.state.lessonExceptions?.[F.state.week]?.[s.id]?.kind]:'';
+    return '<td class="tt-cell">'+(here.length?here.map(s=>'<b>'+esc(s.subject)+'</b><small>'+esc(teacherSel?s.classIds.map(id=>classLabel(type,id,data)).join('، '):s.teacher)+'</small>'+(type==='remote'&&F.state.lessonTimes?.[F.state.week]?.[s.id]?'<small>'+esc(periodTime(type,s.period,s.classIds[0],F.state.lessonTimes[F.state.week][s.id]))+'</small>':'')+(status(s)?'<small>'+esc(status(s))+'</small>':'')+(teacherSel&&type==='onsite'?'<small>'+esc(periodTime(type,s.period,s.classIds[0]))+'</small>':'')).join('<hr>'):'<span class="tt-empty">—</span>')+'</td>'}).join('')+'</tr>').join('');
   return '<table class="tt-grid">'+head+'<tbody>'+body+'</tbody></table>';
 }
 function render(){

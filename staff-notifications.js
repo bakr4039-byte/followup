@@ -624,7 +624,7 @@
         if (lessonsNeeded) {
           const lessons = mode === 'onsite' ? T.onsiteSessions(plan) : T.remoteSessions(manager.S);
           const replacements = substitutions?.data()?.map || {};
-          for (const lesson of lessons.filter(item => item.day === day).sort((a,b) => a.period-b.period)) {
+          for (const lesson of lessons.filter(item => item.day === day&&(mode!=='remote'||!['cancelled','merged'].includes(substitutions?.data()?.exceptions?.[item.id]?.kind))).sort((a,b) => a.period-b.period)) {
             const substitute = replacements[lesson.id]?.t;
             const name = substitute || lesson.teacher;
             if (!name) continue;
@@ -642,10 +642,7 @@
             const number = D.activeWeek(board, dayDate);
             if (number === null) notes.push('لا توجد مناوبات منشورة للأسبوع المحدد.');
             else {
-              const cells = [
-                ...D.cells(board,{type:'weekly',week:number,shift:'all'}),
-                ...D.cells(board,{type:'recess',week:number,day,grade:'all'})
-              ];
+              const cells = D.dayCells(board,selected,day);
               let unresolved = 0;
               for (const cell of cells) {
                 if (!cell.canonical) { if (cell.person?.name) unresolved++; continue; }
@@ -1235,7 +1232,7 @@
     const data = schedule.data();
     const sessions = timetable.remoteSessions(root.__FUACC.S);
     const classes = sessions.flatMap(session => {
-      if (session.day !== weekday) return [];
+      if (session.day !== weekday || ['cancelled','merged'].includes(data?.exceptions?.[session.id]?.kind)) return [];
       const classId = session.classIds[0];
       const range = timetable.periodTime(mode,session.period,classId,data?.times?.[session.id]);
       if (!range) return [];

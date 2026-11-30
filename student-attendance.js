@@ -15,12 +15,12 @@
     if(!full||normalize(full[1])!==normalize(grades[Number(full[2])])||Number(full[3])===0)return '';
     return 'g'+full[2]+'-s'+Number(full[3]);
   }
-  function remoteSessions(schedule,date,grade,period,substitutes={}){
+  function remoteSessions(schedule,date,grade,period,substitutes={},exceptions={}){
     const sunday=new Date(date+'T00:00:00Z');
     const day=sunday.getUTCDay();
     if(!Number.isFinite(day)||day>4)return [];
     const groups=grade===3?['c3','ba','cs']:['c'+grade];
-    return schedule.filter(row=>row.day===day&&row.slot===period-1&&groups.includes(row.cls))
+    return schedule.filter(row=>row.day===day&&row.slot===period-1&&groups.includes(row.cls)&&!['cancelled','merged'].includes(exceptions[row.id]?.kind))
       .map(row=>({...row,teacher:substitutes[row.id]?.t||row.orig||row.teacher}));
   }
   const titleWords=value=>normalize(digits(value)).replace(/[^\p{L}\p{N}]+/gu,' ').trim();
@@ -607,7 +607,10 @@
       const grade=gradeOf(classId),section=Number(classId.split('-s')[1]);
       const group=grade===3?(section===10?'ba':section===9?'cs':'c3'):'c'+grade;
       const day=new Date(date+'T00:00:00Z').getUTCDay();
-      const sessions=(app?.S||[]).filter(row=>row.day===day&&row.cls===group);
+      const sunday=new Date(date+'T00:00:00Z');
+      sunday.setUTCDate(sunday.getUTCDate()-day);
+      const exceptions=book.exceptions?.get(sunday.toISOString().slice(0,10))||{};
+      const sessions=(app?.S||[]).filter(row=>row.day===day&&row.cls===group&&!['cancelled','merged'].includes(exceptions[row.id]?.kind));
       const onsiteDay=book.modes&&book.onsiteLessons?.length&&dayModeOf(book.modes,date)==='onsite';
       const periods=onsiteDay?book.onsiteLessons.filter(l=>l.classId===classId&&Number(l.day)===day).map(l=>Number(l.period)):sessions.map(row=>row.slot+1);
       if(!app?.S?.length)periods.push(...scheduleColumns.map(column=>column.period));
@@ -910,8 +913,21 @@
         items.forEach((c,index)=>rosters.set(c.id,(snapshots[index].data()?.students||[]).map(s=>({id:s.id,name:s.name,guardianPhone:s.guardianPhone||''}))));
       }
       if(token!==sequence)return;
+      const exceptions=new Map();
+      if(app){
+        const weeks=[...new Set(dateList.map(date=>{
+          const sunday=new Date(date+'T00:00:00Z');sunday.setUTCDate(sunday.getUTCDate()-sunday.getUTCDay());return sunday.toISOString().slice(0,10);
+        }))];
+        for(let offset=0;offset<weeks.length;offset+=10){
+          await Promise.all(weeks.slice(offset,offset+10).map(async week=>{
+            const doc=await db.doc('config/subs-'+week).get({source:'server'});
+            exceptions.set(week,doc.data()?.exceptions||{});
+          }));
+          if(token!==sequence)return;
+        }
+      }
       const dailyRecords=records.filter(record=>(!grade||gradeOf(record.classId)===grade)&&(!classId||record.classId===classId));
-      activeSheet={records:selected,dailyRecords,items,rosters,period,teacher,from,to,dates:dateList,skipped,modes,onsiteLessons,actions};
+      activeSheet={records:selected,dailyRecords,items,rosters,period,teacher,from,to,dates:dateList,skipped,modes,onsiteLessons,actions,exceptions};
       $('saResults').innerHTML='<div id="saSheet"></div><div id="saPeriodTotals"></div>';
       paintSheet();
       status('');
@@ -950,7 +966,7 @@
         sessions=onsite.filter(l=>l.classId===c.id&&Number(l.day)===weekday&&Number(l.period)===period)
           .map((l,i)=>({id:'onsite-'+c.id+'-d'+weekday+'-p'+period+'-'+i,cls:'onsite',subj:String(l.subject||''),teacher:String(l.scheduleName||l.teacher||'')}))
           .filter(l=>l.subj&&l.teacher);
-      }else sessions=remoteSessions(app.S,date,c.grade,period,subs.data()?.map);
+      }else sessions=remoteSessions(app.S,date,c.grade,period,subs.data()?.map,subs.data()?.exceptions);
       if(!sessions.length)throw Error(mode==='onsite'?'لا توجد حصة لهذه الشعبة في الجدول الحضوري في هذا اليوم والحصة.':'لا توجد حصة مطابقة في جدول المنصة عن بُعد لهذا اليوم والفصل.');
       draft={ref,date,c,period,phones,sessions,mode,students:[...ready.values()],teacher:old.teacher||'',subject:old.subject||'',revision:old.revision||0};
       renderEditor();
@@ -1135,7 +1151,7 @@
           if(!period||!Number.isFinite(day.getTime())||day.getUTCDay()>4){review++;continue;}
           day.setUTCDate(day.getUTCDate()-day.getUTCDay());
           const week=day.toISOString().slice(0,10);
-          if(!weeks.has(week))weeks.set(week,(await db.doc('config/subs-'+week).get()).data()?.map||{});
+          if(!weeks.has(week))weeks.set(week,(await db.doc('config/subs-'+week).get()).data()||{});
           const groups=new Map();
           for(const row of rows){
             const classId=reportClass(row[3]);
@@ -1147,7 +1163,7 @@
           for(const [id,entries] of groups){
             const c=registry[id];
             if(!c){review++;continue;}
-            const sessions=remoteSessions(app.S,date,c.grade,period,weeks.get(week)).filter(lesson=>evidence(title,subject,lesson));
+            const sessions=remoteSessions(app.S,date,c.grade,period,weeks.get(week).map,weeks.get(week).exceptions).filter(lesson=>evidence(title,subject,lesson));
             if(sessions.length!==1){review++;continue;}
             if(!rosters.has(id))rosters.set(id,(await db.doc('config/onsite-students-'+id).get()).data()?.students||[]);
             const roster=rosters.get(id).map(student=>({id:student.id,name:student.name,status:'unmarked',entry:''}));

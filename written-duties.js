@@ -20,13 +20,13 @@ let selection={type:'weekly',week:null,shift:'morning',day:0,grade:'third'},pers
 const styles=`.wd-app{direction:rtl;color:#16424c}.wd-app button,.wd-app input,.wd-app select{font:inherit;border:1px solid #bed3d0;border-radius:9px;padding:10px;background:#fff;color:#16424c;max-width:100%;box-sizing:border-box}.wd-app button{cursor:pointer}.wd-app button:disabled{opacity:.55}.wd-controls{display:flex;flex-wrap:wrap;gap:14px;margin:16px 0;align-items:end}.wd-controls label{display:grid;gap:7px;min-width:160px}.wd-field-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:14px}.wd-slot{border:1px solid #cddfdc;background:#fff;border-radius:13px;padding:17px}.wd-slot h4{margin:0 0 8px}.wd-slot label{display:grid;gap:5px;margin:12px 0;font-size:13px}.wd-slot input,.wd-slot select{width:100%;min-width:0}.wd-slot small,.wd-muted{color:#5e797e;font-size:13px;line-height:1.8}.wd-review{background:#fff0d6;color:#7d591b;padding:9px;border-radius:8px;font-size:13px}.wd-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}.wd-wa{color:#087146;padding:10px 12px;border:1px solid #8bbfa6;border-radius:9px;background:#f3fbf6;text-decoration:none}.wd-wa[aria-disabled=true]{color:#758780;background:#f3f4f4;pointer-events:none}.wd-section{border:1px solid #d5e3e1;border-radius:15px;background:#f4f9f7;padding:20px;margin:18px 0}.wd-app [aria-pressed=true]{background:#126a5b;color:white;border-color:#126a5b}.wd-review-list{margin-top:18px}.wd-modal{position:fixed;inset:0;z-index:1600;background:#fff;overflow:auto;padding:24px;direction:rtl}.wd-slot p{margin:5px 0}.wd-count{padding:10px 14px;background:#e8f3ee;border-radius:10px}.wd-personal h3{margin-top:0}@media(max-width:600px){.wd-field-grid{grid-template-columns:1fr}.wd-controls label{width:100%}.wd-section{padding:14px}}`;
 const style=document.createElement('style');style.textContent=styles;document.head.append(style);
 function reset(){if(actor&&!actor.admin&&!root.EmployeePortal)root.ActionReminders?.set('duty-alerts',[]);drafts.clear();saving.clear();message='';generation++;stop?.();stop=null;uid=null;source=null;ready=false;failure=null;bundle=null;host=null;actor=null;phones={};directory=[];contactsReady=false;contactsError=false;document.getElementById('myDutyPanel')?.remove()}api.reset=reset;
-api.readiness = (day,data) => {
+api.readiness = (day,data,date) => {
   if (!data) return null;
   const board = decode(data);
   const week = D.activeWeek(board);
   if (week == null) return null;
-  const cells = [...D.cells(board,{week,shift:'all'}),...D.cells(board,{type:'recess',week,grade:'all',day})];
-  return {total:cells.length,assignments:cells.filter(c=>c.canonical&&!c.person.needsReview).map(c=>({name:c.canonical,label:[c.title,c.place,c.time].filter(Boolean).join(' · ')})),unassigned:cells.filter(cell=>!cell.canonical||cell.person.needsReview)
+  const cells = date?D.dayCells(board,date,day):[...D.cells(board,{week,shift:'all'}),...D.cells(board,{type:'recess',week,grade:'all',day})];
+  return {total:cells.length,assignments:cells.filter(c=>c.canonical&&!c.person.needsReview).map(c=>({name:c.canonical,original:c.original||c.canonical,key:c.key,part:c.part,label:[c.title,c.place,c.time].filter(Boolean).join(' · ')})),unassigned:cells.filter(cell=>!cell.canonical||cell.person.needsReview)
     .map(cell=>[cell.title,cell.place,cell.person.name].filter(Boolean).join(' · '))};
 };
 function connect(who){actor=who;if(uid===who.uid){paintPersonal();return}generation++;const epoch=generation;stop?.();uid=who.uid;source=null;ready=false;failure=null;selection.week=null;personalWeek=null;contactsReady=false;contactsError=false;stop=db().doc('config/subs-duty-written').onSnapshot(s=>{if(epoch!==generation)return;source=s.exists?decode(s.data()):null;ready=true;failure=null;if(source){selection.week??=D.defaultWeek(source);personalWeek??=D.defaultWeek(source)}paint();paintPersonal()},e=>{if(epoch!==generation)return;source=null;failure=e;ready=false;paint();paintPersonal()});if(who.admin)loadContacts();paintPersonal()}api.connect=connect;
@@ -39,19 +39,16 @@ function contactFor(key){const entry=directory.find(p=>p.name===key);return phon
 function weekOptions(value){return source.weeks.map(w=>'<option value="'+w.number+'" '+(Number(value)===w.number?'selected':'')+'>الأسبوع '+w.number+' · '+esc(w.label)+'</option>').join('')}
 function noteFor(c) {
   const time = root.SchoolTimetable?.onsiteDutyTime(c.part) || c.time;
-  const date = c.kind === 'weekly'
+  const date = c.date || (c.kind === 'weekly'
     ? c.week.from + ' إلى ' + c.week.to + ' هـ · جميع أيام الأسبوع'
-    : c.dayLabel;
+    : c.dayLabel);
   return '<p>' + esc(c.title) + ' · ' + esc(date) + '</p>' +
     (time ? '<small>' + esc(time) + '</small>' : '');
 }
 api.remindToday = (now, mode, teacherUid) => {
   if (!actor || actor.uid !== teacherUid || actor.admin || root.EmployeePortal) return;
   const week = source && mode === 'onsite' ? D.activeWeek(source) : null;
-  const duties = week == null ? [] : [
-    ...D.mine(source, actor, {week, shift: 'all'}),
-    ...D.mine(source, actor, {type: 'recess', week, grade: 'all', day: now.dow})
-  ];
+  const duties = week == null ? [] : D.mine(source,actor,{date:now.date,day:now.dow});
   const scheduled = duties.map(duty => {
     const time = root.SchoolTimetable?.onsiteDutyTime(duty.part);
     return {duty, time, start: root.LessonAlerts.startMin(time)};
@@ -105,5 +102,15 @@ api.openAssignment=key=>{
   });
   return true;
 };
-function paintPersonal(){let panel=document.getElementById('myDutyPanel');if(!actor||actor.admin||root.EmployeePortal===true){panel?.remove();return}const account=document.getElementById('account');if(!account)return;if(!panel){panel=document.createElement('section');panel.id='myDutyPanel';panel.className='wd-section wd-app wd-personal';const anchor=account.querySelector('.welcome');if(anchor)anchor.after(panel);else account.prepend(panel)}const filters=personalType==='weekly'?{type:'weekly',week:personalWeek,shift:'all'}:{type:'recess',week:personalWeek,day:personalDay,grade:personalGrade},rows=source?D.mine(source,actor,filters):[];panel.innerHTML='<h3>مناوباتي</h3><div class="wd-actions"><button data-my-kind="weekly" aria-pressed="'+(personalType==='weekly')+'">المناوبات الصباحية والمسائية</button><button data-my-kind="recess" aria-pressed="'+(personalType==='recess')+'">مناوبات الفسح</button></div>'+(!ready?'<p>'+ (failure?'تعذّر تحميل المناوبات. حدّث الصفحة.':'جارٍ تحميل مناوباتك…')+'</p>':!source?'<p>لا توجد بيانات مناوبات محفوظة بعد.</p>':!source.roster?.length?'<p>لم يعتمد ربط أسماء المناوبات بالحسابات بعد.</p>':'<div class="wd-controls"><label>الأسبوع<select data-my-week>'+weekOptions(personalWeek)+'</select></label>'+(personalType==='recess'?'<label>اليوم<select data-my-day><option value="">كل الأيام</option>'+DAYS.map((d,i)=>'<option value="'+i+'" '+(String(personalDay)===String(i)?'selected':'')+'>'+d+'</option>').join('')+'</select></label><label>الفسحة<select data-my-grade><option value="all">كل الفسح</option><option value="first-second" '+(personalGrade==='first-second'?'selected':'')+'>الأول والثاني الثانوي</option><option value="third" '+(personalGrade==='third'?'selected':'')+'>الثالث الثانوي</option></select></label>':'')+'</div><div class="wd-field-grid">'+(rows.length?rows.map(c=>card(c,0,false)).join(''):'<p class="wd-muted">لا توجد مناوبات مسجلة باسمك ضمن الاختيار الحالي.</p>')+'</div>');panel.querySelectorAll('[data-my-kind]').forEach(b=>b.onclick=()=>{personalType=b.dataset.myKind;paintPersonal()});const week=panel.querySelector('[data-my-week]');if(week)week.onchange=e=>{personalWeek=Number(e.target.value);paintPersonal()};const day=panel.querySelector('[data-my-day]');if(day)day.onchange=e=>{personalDay=e.target.value;paintPersonal()};const grade=panel.querySelector('[data-my-grade]');if(grade)grade.onchange=e=>{personalGrade=e.target.value;paintPersonal()}}
+function paintPersonal(){let panel=document.getElementById('myDutyPanel');if(!actor||actor.admin||root.EmployeePortal===true){panel?.remove();return}const account=document.getElementById('account');if(!account)return;if(!panel){panel=document.createElement('section');panel.id='myDutyPanel';panel.className='wd-section wd-app wd-personal';const anchor=account.querySelector('.welcome');if(anchor)anchor.after(panel);else account.prepend(panel)}const filters=personalType==='weekly'?{type:'weekly',week:personalWeek,shift:'all'}:{type:'recess',week:personalWeek,day:personalDay,grade:personalGrade},rows=source?D.mine(source,actor,filters):[];panel.innerHTML='<h3>مناوباتي</h3><div class="wd-actions"><button data-my-kind="weekly" aria-pressed="'+(personalType==='weekly')+'">المناوبات الصباحية والمسائية</button><button data-my-kind="recess" aria-pressed="'+(personalType==='recess')+'">مناوبات الفسح</button></div>'+(!ready?'<p>'+ (failure?'تعذّر تحميل المناوبات. حدّث الصفحة.':'جارٍ تحميل مناوباتك…')+'</p>':!source?'<p>لا توجد بيانات مناوبات محفوظة بعد.</p>':!source.roster?.length?'<p>لم يعتمد ربط أسماء المناوبات بالحسابات بعد.</p>':'<div class="wd-controls"><label>الأسبوع<select data-my-week>'+weekOptions(personalWeek)+'</select></label>'+(personalType==='recess'?'<label>اليوم<select data-my-day><option value="">كل الأيام</option>'+DAYS.map((d,i)=>'<option value="'+i+'" '+(String(personalDay)===String(i)?'selected':'')+'>'+d+'</option>').join('')+'</select></label><label>الفسحة<select data-my-grade><option value="all">كل الفسح</option><option value="first-second" '+(personalGrade==='first-second'?'selected':'')+'>الأول والثاني الثانوي</option><option value="third" '+(personalGrade==='third'?'selected':'')+'>الثالث الثانوي</option></select></label>':'')+'</div><div class="wd-field-grid">'+(rows.length?rows.map(c=>card(c,0,false)).join(''):'<p class="wd-muted">لا توجد مناوبات مسجلة باسمك ضمن الاختيار الحالي.</p>')+'</div>');if(source){
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  const date=['year','month','day'].map(key=>parts.find(part=>part.type===key).value).join('-');
+  const day=currentDay();
+  if(day>=0&&source.dailyCoverage?.[date]){
+    const daily=document.createElement('section');
+    daily.innerHTML='<h4>مناوبات اليوم بعد التغطية · '+esc(date)+'</h4>'+
+      (D.mine(source,actor,{date,day}).map(c=>card(c,0,false)).join('')||'<p>لا توجد مناوبة باسمك بعد تطبيق تغطية اليوم.</p>');
+    panel.querySelector('.wd-actions')?.after(daily);
+  }
+}panel.querySelectorAll('[data-my-kind]').forEach(b=>b.onclick=()=>{personalType=b.dataset.myKind;paintPersonal()});const week=panel.querySelector('[data-my-week]');if(week)week.onchange=e=>{personalWeek=Number(e.target.value);paintPersonal()};const day=panel.querySelector('[data-my-day]');if(day)day.onchange=e=>{personalDay=e.target.value;paintPersonal()};const grade=panel.querySelector('[data-my-grade]');if(grade)grade.onchange=e=>{personalGrade=e.target.value;paintPersonal()}}
 })(typeof window==='undefined'?globalThis:window);
