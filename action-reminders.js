@@ -5,6 +5,9 @@
   'use strict';
   const groups = new Map();
   let host = null, bell = null, panel = null, expanded = false;
+  let notificationDialog = null;
+  let permissionPrompt = null;
+  const PROMPT_DISMISSED = 'followup-notification-prompt-dismissed';
   const SEEN = 'reminderSeen';
   // Open the sidebar section that holds the request before opening it, so it is visible.
   function reveal(label) {
@@ -52,6 +55,74 @@
       }
     }
   }
+  function showNotificationDialog() {
+    if (!panel || notificationDialog?.open) return;
+    if (!notificationDialog) {
+      notificationDialog = document.createElement('dialog');
+      notificationDialog.dir = 'rtl';
+      notificationDialog.setAttribute('aria-label', 'الإشعارات');
+      notificationDialog.style.cssText = 'box-sizing:border-box;width:min(34rem,calc(100% - 24px));max-height:80vh;overflow:auto;padding:16px;border:1px solid #568176;border-radius:16px;background:#123e36;color:#fff;z-index:2000';
+      const heading = document.createElement('h2');
+      heading.textContent = 'الإشعارات';
+      heading.style.margin = '0 0 12px';
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'nc-enable';
+      close.textContent = 'إغلاق';
+      close.onclick = () => notificationDialog.close();
+      notificationDialog.append(heading, close);
+      notificationDialog.addEventListener('close', () => {
+        setExpanded(false);
+        bell.after(panel);
+        document.querySelector('.school-bottom-bar [data-bell]')?.focus();
+      });
+      document.body.append(notificationDialog);
+    }
+    notificationDialog.insertBefore(panel, notificationDialog.lastElementChild);
+    setExpanded(true);
+    notificationDialog.showModal();
+  }
+
+  function setExpanded(value) {
+    expanded = value;
+    panel.hidden = !value;
+    bell.setAttribute('aria-expanded', String(value));
+  }
+
+  function paintPermissionPrompt() {
+    const signedIn = root.firebase?.apps?.length && root.firebase.auth().currentUser;
+    let dismissed = false;
+    try { dismissed = sessionStorage.getItem(PROMPT_DISMISSED) === '1'; } catch (error) {}
+    if (!signedIn || dismissed || root.StaffPush?.enabled) {
+      permissionPrompt?.remove();
+      permissionPrompt = null;
+      return;
+    }
+    if (permissionPrompt?.isConnected) return;
+    permissionPrompt = document.createElement('section');
+    permissionPrompt.dir = 'rtl';
+    permissionPrompt.setAttribute('aria-label', 'تفعيل تنبيهات المنصة');
+    permissionPrompt.style.cssText = 'max-width:1100px;margin:12px auto;padding:12px 16px;border:1px solid #8bb9a6;border-radius:12px;background:#e9f7ef;color:#123e36';
+    const text = document.createElement('p');
+    text.style.margin = '0 0 8px';
+    text.textContent = 'فعّل تنبيهات المنصة على هذا الجهاز لتصلك إشعارات المدرسة حتى بعد إغلاق الصفحة.';
+    const enable = document.createElement('button');
+    enable.type = 'button';
+    enable.textContent = 'إعداد تنبيهات الجهاز';
+    enable.onclick = showNotificationDialog;
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.style.marginInlineStart = '8px';
+    dismiss.textContent = 'لاحقًا';
+    dismiss.onclick = () => {
+      try { sessionStorage.setItem(PROMPT_DISMISSED, '1'); } catch (error) {}
+      permissionPrompt?.remove();
+    };
+    permissionPrompt.append(text, enable, dismiss);
+    const account = document.getElementById('account');
+    (account || document.querySelector('main') || document.body).prepend(permissionPrompt);
+  }
+
   function ensureBell() {
     const links = document.querySelector('.school-sidebar-links');
     const recorderHeader = root.AccountabilityRecorder
@@ -64,7 +135,11 @@
     bell.setAttribute('aria-controls', 'notifyPanel'); bell.setAttribute('aria-expanded', 'false');
     panel = document.createElement('div');
     panel.id = 'notifyPanel'; panel.className = 'nc-panel'; panel.hidden = true;
-    bell.addEventListener('click', (e) => { e.stopPropagation(); expanded = !expanded; panel.hidden = !expanded; bell.setAttribute('aria-expanded', String(expanded)); });
+    bell.addEventListener('click', event => {
+      event.stopPropagation();
+      if (root.matchMedia('(max-width: 760px)').matches) showNotificationDialog();
+      else setExpanded(!expanded);
+    });
     panel.addEventListener('click', (e) => e.stopPropagation());
     const home = document.getElementById('schoolHomeLink');
     if (links && home?.parentElement === links) home.after(bell, panel);
@@ -87,7 +162,11 @@
       const text = document.createElement('p'); text.textContent = item.label; row.appendChild(text);
       const actions = document.createElement('div'); actions.className = 'nc-actions';
       const go = document.createElement('button'); go.type = 'button'; go.textContent = 'فتح';
-      go.onclick = (event) => { expanded = false; panel.hidden = true; bell.setAttribute('aria-expanded', 'false'); act(item, event); };
+      go.onclick = event => {
+        if (notificationDialog?.open) notificationDialog.close();
+        setExpanded(false);
+        act(item, event);
+      };
       const wa = document.createElement('a'); wa.textContent = 'واتساب'; wa.target = '_blank'; wa.rel = 'noopener';
       wa.href = 'https://wa.me/?text=' + encodeURIComponent(item.label + '\n' + root.location.origin + root.location.pathname);
       actions.append(go); if (!item.broadcast) actions.append(wa); row.appendChild(actions); panel.appendChild(row);
@@ -108,6 +187,7 @@
           if (!root.StaffPush?.enabled) await root.StaffPush.enable();
           await showDeviceNotification('اختبار تنبيهات المنصة', 'تم تفعيل تنبيهات الجهاز.', 'followup-test');
           en.textContent = 'اختبار تنبيهات الجهاز';
+          paintPermissionPrompt();
           status.textContent = 'سُجّل هذا الجهاز لتنبيهات المنصة. أُرسل تنبيه محلي للتأكد من إمكانية عرضها.';
           notifyNew(Array.from(groups.values()).flat());
         } catch (e) {
@@ -123,6 +203,7 @@
   function paint() {
     const items = Array.from(groups.values()).flat();
     paintBell(items);
+    paintPermissionPrompt();
     notifyNew(items);
     const requests = items.filter(item => !item.broadcast);
     if (!host && !requests.length) return;
