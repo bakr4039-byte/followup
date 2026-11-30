@@ -141,3 +141,18 @@ test('staff push subscriptions belong to the account and private messages only a
   await assertFails(getDoc(doc(anon(), inbox + '/notice')));
   await assertSucceeds(deleteDoc(doc(db('teacher'), path)));
 });
+
+test('only the recipient can acknowledge opening an existing private notification', async () => {
+  const path = 'staffInbox/teacher/messages/read-receipt-test';
+  await assertSucceeds(setDoc(doc(db('admin'), path), {
+    title:'تنبيه', body:'رسالة خاصة', sender:'admin', sentAt:ts()
+  }));
+  const receipt = path + '/receipts/opened';
+  await assertFails(setDoc(doc(db('staff0'), receipt), {openedAt:ts()}));
+  await assertFails(setDoc(doc(db('admin'), receipt), {openedAt:ts()}));
+  await assertFails(setDoc(doc(db('teacher'), path + '-missing/receipts/opened'), {openedAt:ts()}));
+  await assertSucceeds(setDoc(doc(db('teacher'), receipt), {openedAt:ts()}));
+  await assertSucceeds(getDoc(doc(db('admin'), receipt)));
+  await assertFails(getDoc(doc(db('staff0'), receipt)));
+  await assertFails(setDoc(doc(db('teacher'), receipt), {openedAt:ts()}));
+});
