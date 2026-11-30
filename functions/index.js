@@ -10,7 +10,7 @@ const webPush = require('web-push');
 initializeApp();
 const db = getFirestore();
 const vapid = defineJsonSecret('FOLLOWUP_WEB_PUSH');
-const options = {region: 'europe-west1', secrets: [vapid]};
+const options = {region: 'europe-west1', secrets: ['FOLLOWUP_WEB_PUSH']};
 const pushHosts = new Set(['fcm.googleapis.com', 'web.push.apple.com', 'updates.push.services.mozilla.com']);
 
 function allowedEndpoint(endpoint) {
