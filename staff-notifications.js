@@ -35,18 +35,40 @@
     content.append(body);
   }
 
+  async function loadRecipients(select) {
+    const sources = ['employeeProfiles', 'teacherProfiles', 'staffAccess', 'accountabilityRecorders'];
+    const lists = await Promise.all(sources.map(path => db.collection(path).where('active', '==', true).get()));
+    const recipients = new Map();
+    const disabled = new Set();
+    for (const list of lists) {
+      for (const profile of list.docs) {
+        const data = profile.data();
+        if (data.loginDisabled) disabled.add(profile.id);
+        const name = data.name || data.displayName || data.username;
+        if (name && !recipients.has(profile.id)) recipients.set(profile.id, name);
+      }
+    }
+    for (const [uid, name] of [...recipients].sort((a, b) => a[1].localeCompare(b[1], 'ar'))) {
+      if (!disabled.has(uid)) select.add(new Option(name, uid));
+    }
+  }
+
   function compose() {
     const user = auth.currentUser;
     if (!user) return;
-    show('إرسال إشعار لجميع المنسوبين');
+    show('إرسال إشعار للمنسوبين');
     const form = document.createElement('form');
-    form.innerHTML = '<p>سيظهر الإشعار في حسابات المعلمين والإداريين وبقية المنسوبين المفعّلين.</p>' +
+    form.innerHTML = '<label>المستلم<select name="recipient" style="display:block;width:100%"><option value="">جميع المنسوبين</option></select></label>' +
       '<label>عنوان الإشعار<input name="title" required maxlength="120" style="display:block;width:100%"></label>' +
       '<label>نص الإشعار<textarea name="body" required maxlength="1000" rows="5" style="display:block;width:100%"></textarea></label>' +
-      '<button type="submit">إرسال للجميع</button><p role="status"></p>';
+      '<button type="submit">إرسال الإشعار</button><p role="status"></p>';
     content.append(form);
     const submit = form.querySelector('button');
     const status = form.querySelector('[role="status"]');
+    const recipientField = form.elements.recipient;
+    loadRecipients(recipientField).catch(() => {
+      if (!status.textContent) status.textContent = 'تعذّر تحميل قائمة المنسوبين. يمكنك الإرسال للجميع.';
+    });
     // Reuse the same ID if a failed acknowledgement causes the manager to retry.
     let pending;
     form.onsubmit = async event => {
@@ -55,26 +77,30 @@
       const values = new FormData(form);
       const title = values.get('title').trim();
       const body = values.get('body').trim();
+      const recipient = values.get('recipient');
       if (!title || !body) {
         status.textContent = 'اكتب عنوان الإشعار ونصه.';
         return;
       }
-      if (!pending || pending.title !== title || pending.body !== body) {
-        pending = {title, body, ref:db.collection(collection).doc()};
+      if (!pending || pending.title !== title || pending.body !== body || pending.recipient !== recipient) {
+        const path = recipient ? 'staffInbox/' + recipient + '/messages' : collection;
+        pending = {title, body, recipient, ref: db.collection(path).doc()};
       }
       submit.disabled = true;
       status.textContent = 'جارٍ إرسال الإشعار…';
       try {
         await pending.ref.set({title, body, sender: user.uid, sentAt: firebase.firestore.FieldValue.serverTimestamp()});
-        status.textContent = 'تم إرسال الإشعار لجميع المنسوبين.';
+        status.textContent = recipient ? 'تم إرسال الإشعار إلى المنسوب المحدد.' : 'تم إرسال الإشعار لجميع المنسوبين.';
         form.elements.title.disabled = true;
         form.elements.body.disabled = true;
+        recipientField.disabled = true;
       } catch (error) {
         const saved = await pending.ref.get({source:'server'}).catch(() => null);
         if (saved?.exists && saved.data().sender === user.uid) {
-          status.textContent = 'تم إرسال الإشعار لجميع المنسوبين.';
+          status.textContent = recipient ? 'تم إرسال الإشعار إلى المنسوب المحدد.' : 'تم إرسال الإشعار لجميع المنسوبين.';
           form.elements.title.disabled = true;
           form.elements.body.disabled = true;
+          recipientField.disabled = true;
         } else {
           status.textContent = 'تعذّر إرسال الإشعار. تحقق من الاتصال وصلاحية حساب المدير.';
           submit.disabled = false;
@@ -99,17 +125,19 @@
       content.replaceChildren();
       if (send) send.hidden = true;
       root.ActionReminders.set('staff-broadcasts', []);
-      if (!user) return;
+      root.ActionReminders.set('staff-inbox', []);
+      await root.StaffPush.accountChanged(user).catch(() => {});
+      if (turn !== generation || !user) return;
       const deliveredKey = 'staff-broadcasts:' + user.uid;
       let delivered;
       try { delivered = new Set(JSON.parse(localStorage.getItem(deliveredKey) || '[]')); }
       catch (error) { delivered = new Set(); }
-      stop = db.collection(collection).orderBy('sentAt', 'desc').limit(40).onSnapshot({includeMetadataChanges:true}, snapshot => {
+      const subscribe = (path, group) => db.collection(path).orderBy('sentAt', 'desc').limit(40).onSnapshot({includeMetadataChanges:true}, snapshot => {
         if (turn !== generation || snapshot.metadata.fromCache) return;
-        root.ActionReminders.set('staff-broadcasts', snapshot.docs.filter(entry => !entry.metadata.hasPendingWrites).map(entry => {
+        root.ActionReminders.set(group, snapshot.docs.filter(entry => !entry.metadata.hasPendingWrites).map(entry => {
           const message = entry.data();
           return {
-            key: user.uid + ':broadcast:' + entry.id,
+            key: user.uid + ':' + group + ':' + entry.id,
             label: message.title,
             deviceText: 'لديك إشعار من إدارة المدرسة. افتح المنصة للاطلاع عليه.',
             broadcast: true,
@@ -123,8 +151,11 @@
           };
         }));
       }, () => {
-        if (turn === generation) root.ActionReminders.set('staff-broadcasts', []);
+        if (turn === generation) root.ActionReminders.set(group, []);
       });
+      const unsubscribeBroadcasts = subscribe(collection, 'staff-broadcasts');
+      const unsubscribeInbox = subscribe('staffInbox/' + user.uid + '/messages', 'staff-inbox');
+      stop = () => { unsubscribeBroadcasts(); unsubscribeInbox(); };
       if (!send) return;
       const access = await db.doc('staffAccess/' + user.uid).get().catch(() => null);
       if (turn === generation && access?.data()?.active === true && access.data().role === -1) send.hidden = false;

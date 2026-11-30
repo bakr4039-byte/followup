@@ -79,17 +79,38 @@ service cloud.firestore {
     return staff() || employee() || accountabilityRecorder() ||
       teacher() && get(/databases/$(database)/documents/teacherProfiles/$(request.auth.uid)).data.get('loginDisabled',false) != true;
   }
+  function validStaffNotification() {
+    let data = request.resource.data;
+    return admin() && data.keys().hasOnly(['title','body','sender','sentAt']) &&
+      data.title is string && data.title.size() > 0 && data.title.size() <= 120 &&
+      data.body is string && data.body.size() > 0 && data.body.size() <= 1000 &&
+      data.sender == request.auth.uid && data.sentAt == request.time;
+  }
   match /staffNotifications/{messageId} {
     allow get: if receivesStaffNotifications();
     allow list: if request.query.limit <= 40 && receivesStaffNotifications();
-    allow create: if admin() &&
-      request.resource.data.keys().hasOnly(['title','body','sender','sentAt']) &&
-      request.resource.data.title is string &&
-      request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 120 &&
-      request.resource.data.body is string &&
-      request.resource.data.body.size() > 0 && request.resource.data.body.size() <= 1000 &&
-      request.resource.data.sender == request.auth.uid &&
-      request.resource.data.sentAt == request.time;
+    allow create: if validStaffNotification();
+  }
+  match /staffInbox/{uid}/messages/{messageId} {
+    allow get: if admin() || receivesStaffNotifications() && request.auth.uid == uid;
+    allow list: if request.query.limit <= 40 && receivesStaffNotifications() && request.auth.uid == uid;
+    allow create: if validStaffNotification();
+  }
+  match /config/staffWebPush {
+    allow get: if receivesStaffNotifications();
+  }
+  match /staffPushAccounts/{uid}/staffPushDevices/{deviceId} {
+    function ownsSubscription() { return request.auth != null && request.auth.uid == uid; }
+    allow get, delete: if ownsSubscription();
+    allow create, update: if ownsSubscription() && receivesStaffNotifications() &&
+      deviceId.matches('[a-f0-9]{64}') &&
+      request.resource.data.keys().hasOnly(['uid','endpoint','auth','p256dh','updatedAt']) &&
+      request.resource.data.uid == uid &&
+      request.resource.data.endpoint is string && request.resource.data.endpoint.size() <= 2048 &&
+      request.resource.data.endpoint.matches('https://[^ ]+') &&
+      request.resource.data.auth.matches('[A-Za-z0-9_-]{22}') &&
+      request.resource.data.p256dh.matches('[A-Za-z0-9_-]{87}') &&
+      request.resource.data.updatedAt == request.time;
   }
   match /config/main { allow read: if true; allow write: if admin(); }
   match /config/monitors { allow read: if true; allow write: if admin(); }

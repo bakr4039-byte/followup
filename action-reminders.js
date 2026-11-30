@@ -33,7 +33,7 @@
   async function notifyNew(items) {
     if (notifying || root.Notification?.permission !== 'granted') return;
     const known = seen();
-    const fresh = items.filter(item => !item.delivered && !known.has(item.key || item.label));
+    const fresh = items.filter(item => !item.delivered && !(item.broadcast && root.StaffPush?.enabled) && !known.has(item.key || item.label));
     if (!fresh.length) return;
     notifying = true;
     try {
@@ -47,7 +47,7 @@
       // Leave reminders unread so a later refresh can retry delivery.
     } finally {
       notifying = false;
-      if (items.length && Array.from(groups.values()).flat().some(item => !items.includes(item) && !item.delivered && !known.has(item.key || item.label))) {
+      if (items.length && Array.from(groups.values()).flat().some(item => !items.includes(item) && !item.delivered && !(item.broadcast && root.StaffPush?.enabled) && !known.has(item.key || item.label))) {
         notifyNew(Array.from(groups.values()).flat());
       }
     }
@@ -99,20 +99,19 @@
     } else if (Notification.permission === 'denied') {
       status.textContent = 'تنبيهات الجهاز محظورة. اسمح بالإشعارات في إعدادات الموقع.';
     } else {
-      en.textContent = Notification.permission === 'granted' ? 'اختبار تنبيهات الجهاز' : 'تفعيل تنبيهات الجهاز';
+      en.textContent = root.StaffPush?.enabled ? 'اختبار تنبيهات الجهاز' : 'تفعيل تنبيهات الجهاز';
       en.onclick = async () => {
         try {
-          const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-          if (permission !== 'granted') {
-            status.textContent = 'لم يتم السماح بتنبيهات الجهاز. تحقق من إعدادات الموقع.';
-            return;
-          }
+          en.disabled = true;
+          if (!root.StaffPush?.enabled) await root.StaffPush.enable();
           await showDeviceNotification('اختبار تنبيهات المنصة', 'تم تفعيل تنبيهات الجهاز.', 'followup-test');
           en.textContent = 'اختبار تنبيهات الجهاز';
-          status.textContent = 'أُرسل التنبيه التجريبي إلى هذا الجهاز.';
+          status.textContent = 'سُجّل هذا الجهاز لتنبيهات المنصة. أُرسل تنبيه محلي للتأكد من إمكانية عرضها.';
           notifyNew(Array.from(groups.values()).flat());
         } catch (e) {
-          status.textContent = 'تعذر عرض التنبيه. تحقق من إعدادات إشعارات الجهاز.';
+          status.textContent = e.message || 'تعذّر تفعيل تنبيهات الجهاز.';
+        } finally {
+          en.disabled = false;
         }
       };
       panel.appendChild(en);

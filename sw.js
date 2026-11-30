@@ -34,3 +34,18 @@ self.addEventListener('notificationclick', event => {
     return self.clients.openWindow(url.href);
   })());
 });
+
+self.addEventListener('push', event => {
+  let payload;
+  try { payload = event.data?.json(); } catch (error) { return; }
+  if (!/^[a-f0-9]{24}$/.test(payload?.tag || '')) return;
+  event.waitUntil(self.registration.showNotification('ثانوية الصحافة · إشعارات المتابعة', {
+    body: 'لديك إشعار من إدارة المدرسة. افتح المنصة للاطلاع عليه.',
+    icon: new URL('assets/icon-192.png', self.registration.scope).href,
+    badge: new URL('assets/icon-192.png', self.registration.scope).href,
+    lang: 'ar',
+    dir: 'rtl',
+    tag: payload.tag,
+    data: {url: 'login.html'}
+  }));
+});

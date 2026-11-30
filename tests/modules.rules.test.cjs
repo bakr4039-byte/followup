@@ -113,3 +113,31 @@ test('staff notifications: manager sends, active personnel read, and records are
   await assertFails(updateDoc(ref('admin'), {body:'تعديل'}));
   await assertFails(deleteDoc(ref('admin')));
 });
+
+test('staff push subscriptions belong to the account and private messages only appear in its inbox', async () => {
+  const device = 'a'.repeat(64);
+  const path = 'staffPushAccounts/teacher/staffPushDevices/' + device;
+  const subscription = {
+    uid: 'teacher',
+    endpoint: 'https://fcm.googleapis.com/fcm/send/example',
+    auth: 'a'.repeat(22),
+    p256dh: 'b'.repeat(87),
+    updatedAt: ts()
+  };
+  await assertSucceeds(setDoc(doc(db('teacher'), path), subscription));
+  await assertFails(getDoc(doc(db('staff0'), path)));
+  await assertFails(getDoc(doc(db('admin'), path)));
+  await assertFails(setDoc(doc(db('teacher'), path), {...subscription, uid:'staff0'}));
+  await assertFails(setDoc(doc(db('staff0'), path), subscription));
+  await assertFails(setDoc(doc(db('unrelated'), 'staffPushAccounts/unrelated/staffPushDevices/' + device),
+    {...subscription, uid:'unrelated'}));
+
+  const message = {title:'إشعار خاص', body:'مضمون الإشعار', sender:'admin', sentAt:ts()};
+  const inbox = 'staffInbox/teacher/messages';
+  await assertSucceeds(setDoc(doc(db('admin'), inbox + '/notice'), message));
+  await assertFails(setDoc(doc(db('staff0'), inbox + '/notice2'), {...message, sender:'staff0'}));
+  await assertSucceeds(getDocs(query(collection(db('teacher'), inbox), orderBy('sentAt', 'desc'), limit(40))));
+  await assertFails(getDocs(query(collection(db('staff0'), inbox), limit(40))));
+  await assertFails(getDoc(doc(anon(), inbox + '/notice')));
+  await assertSucceeds(deleteDoc(doc(db('teacher'), path)));
+});
