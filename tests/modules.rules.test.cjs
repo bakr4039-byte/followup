@@ -172,3 +172,22 @@ test('device readiness requires an owned registered subscription and exposes no 
   await assertFails(getDoc(doc(db('staff0'),target)));
   await assertFails(getDoc(doc(db('admin'),'staffPushAccounts/teacher/staffPushDevices/'+id)));
 });
+
+test('teachers read only their assigned weekly virtual lesson links on remote days',async()=>{
+  const week='2026-11-29', remote='c1-d0-p1', onsite='c1-d1-p1', holiday='c1-d2-p1', other='c1-d0-p2', waiting='c1-d0-p3';
+  await env.withSecurityRulesDisabled(async context=>{
+    const d=context.firestore();
+    await setDoc(doc(d,'weekModes/'+week),{mode:'remote',days:{1:'onsite',2:'holiday'}});
+    await setDoc(doc(d,'teacherLessonAccess/teacher'),{lessonIds:{[remote]:true,[onsite]:true,[holiday]:true}});
+    await setDoc(doc(d,'config/subs-'+week),{map:{[waiting]:{t:'معلم أول'}}});
+    for(const id of [remote,onsite,holiday,other,waiting])await setDoc(doc(d,'links/'+id+'@'+week),{url:'https://example.org/lesson'});
+  });
+  const read=(uid,id)=>getDoc(doc(db(uid),'links/'+id+'@'+week));
+  await assertSucceeds(read('teacher',remote));
+  await assertSucceeds(read('teacher',waiting));
+  await assertFails(read('teacher',onsite));
+  await assertFails(read('teacher',holiday));
+  await assertFails(read('teacher',other));
+  await assertFails(setDoc(doc(db('teacher'),'links/'+remote+'@'+week),{url:'https://example.org/changed'}));
+  await assertSucceeds(read('admin',onsite));
+});
