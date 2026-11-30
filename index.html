@@ -1323,7 +1323,7 @@ window.__FUACC.dailyRecording = async date => {
    db.doc(subsDoc(week)).get({source:'server'})
  ]);
  if(firebase.auth().currentUser?.uid!==user.uid||state.role!==-1)throw Error('تغيّر الحساب.');
- const records=new Map(logs.docs.map(doc=>[doc.id,doc.data()]));
+ const records=new Map(logs.docs.map(doc=>[doc.id,doc.data()]).filter(([,record])=>record.cleared!==true));
  const replacements=substitutes.data()?.map||{};
  const rows=S.filter(lesson=>lesson.day===day).map(lesson=>{
    const record=records.get(lesson.id);
