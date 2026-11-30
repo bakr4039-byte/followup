@@ -101,6 +101,36 @@ exports.staffInboxPush = onDocumentCreated({...options, document: 'staffInbox/{u
   event => deliver(event, event.params.uid));
 
 
+async function escalateUnconfirmedAssignments(now){
+  const policyRef=db.doc('config/assignmentEscalationPolicy');
+  const policy=(await policyRef.get()).data();
+  if(policy?.enabled!==true||!Number.isInteger(policy.minutes)||policy.minutes<61||policy.minutes>4320)return;
+  const cutoff=Timestamp.fromMillis(now.toMillis()-policy.minutes*60000);
+  const queue=await db.collection('assignmentEscalations').where('openedAt','<=',cutoff).orderBy('openedAt').limit(80).get();
+  async function process(item){
+    await db.runTransaction(async tx=>{
+      const [pending,currentPolicy]=await Promise.all([tx.get(item.ref),tx.get(policyRef)]);
+      const setting=currentPolicy.data(), record=pending.data();
+      if(!record||setting?.enabled!==true||!Number.isInteger(setting.minutes)||setting.minutes<61||setting.minutes>4320||
+        record.openedAt.toMillis()>now.toMillis()-setting.minutes*60000)return;
+      const source=db.doc('staffInbox/'+record.recipient+'/messages/'+record.message);
+      const [original,accepted,manager,managerProfile]=await Promise.all([
+        tx.get(source),tx.get(source.collection('receipts').doc('accepted')),
+        tx.get(db.doc('staffAccess/'+record.manager)),tx.get(db.doc('employeeProfiles/'+record.manager))
+      ]);
+      if(original.exists&&original.get('sender')===record.manager&&!accepted.exists&&manager.get('active')===true&&manager.get('role')===-1&&
+         managerProfile.get('loginDisabled')!==true&&now.toMillis()-record.openedAt.toMillis()<=7*86400000){
+        const ref=db.doc('staffInbox/'+record.manager+'/messages/escalated-'+record.message);
+        tx.set(ref,{title:'تكليف متأخر دون تأكيد',body:('المنسوب: '+record.name+'\n'+original.get('body')+
+          '\nراجع قسم تأكيدات التكليف المتأخرة.').slice(0,1000),sender:'system',sentAt:FieldValue.serverTimestamp()});
+      }
+      tx.delete(item.ref);
+    });
+  }
+  for(let offset=0;offset<queue.size;offset+=8){
+    await Promise.all(queue.docs.slice(offset,offset+8).map(process));
+  }
+}
 exports.dispatchScheduledStaffNotifications = onSchedule({
   region: 'europe-west1', schedule: 'every 1 minutes', timeZone: 'Asia/Riyadh'
 }, async () => {
@@ -125,6 +155,9 @@ exports.dispatchScheduledStaffNotifications = onSchedule({
       transaction.delete(job.ref);
     });
   }
+  const escalationService=db.doc('config/assignmentEscalationService');
+  if((await escalationService.get()).get('enabled')!==true)await escalationService.set({enabled:true});
+  await escalateUnconfirmedAssignments(now).catch(error=>console.warn('Assignment escalation failed',error.code||error.message));
 });
 
 
