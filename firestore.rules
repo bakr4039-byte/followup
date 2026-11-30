@@ -107,6 +107,15 @@ service cloud.firestore {
   match /config/staffWebPush {
     allow get: if receivesStaffNotifications();
   }
+  match /staffPushReadiness/{uid} {
+    allow get: if admin() || request.auth != null && request.auth.uid == uid;
+    allow list: if admin();
+    allow create,update: if receivesStaffNotifications() && request.auth.uid == uid &&
+      request.resource.data.keys().hasOnly(['deviceId','verifiedAt']) &&
+      request.resource.data.deviceId is string && request.resource.data.deviceId.matches('[a-f0-9]{64}') &&
+      request.resource.data.verifiedAt == request.time &&
+      exists(/databases/$(database)/documents/staffPushAccounts/$(uid)/staffPushDevices/$(request.resource.data.deviceId));
+  }
   match /staffPushAccounts/{uid}/staffPushDevices/{deviceId} {
     function ownsSubscription() { return request.auth != null && request.auth.uid == uid; }
     allow get, delete: if ownsSubscription();
