@@ -376,6 +376,33 @@
     status.textContent='جارٍ تحميل التكليفات غير المؤكدة خلال آخر ٧ أيام…';
     status.setAttribute('role','status');
     content.append(status);
+    const policy=db.doc('config/assignmentEscalationPolicy');
+    const settings=document.createElement('fieldset');
+    settings.innerHTML='<legend>تصعيد التكليف المتأخر للمدير</legend>'+
+      '<label><input type="checkbox" name="enabled"> تفعيل إشعار التصعيد</label> '+
+      '<label>دقائق من إرسال التكليف <input name="minutes" type="number" min="61" max="4320" value="120"></label> ';
+    const enabled=settings.querySelector('[name=enabled]'), minutes=settings.querySelector('[name=minutes]');
+    const policyStatus=document.createElement('p');policyStatus.setAttribute('role','status');
+    const save=action('حفظ إعداد التصعيد',async()=>{
+      if(auth.currentUser?.uid!==owner||send.hidden)return;
+      const value=minutes.valueAsNumber;
+      if(!Number.isInteger(value)||value<61||value>4320){policyStatus.textContent='اختر مهلة من 61 إلى 4320 دقيقة.';return;}
+      save.disabled=true;
+      try{
+        await policy.set({enabled:enabled.checked,minutes:value});
+        policyStatus.textContent='تم حفظ إعداد التصعيد.';
+      }catch(error){policyStatus.textContent='تعذّر حفظ الإعداد.';}
+      finally{save.disabled=false;}
+    });
+    save.disabled=true;
+    settings.append(save,policyStatus);content.append(settings);
+    Promise.all([policy.get({source:'server'}),db.doc('config/assignmentEscalationService').get({source:'server'})]).then(([doc,service])=>{
+      if(!settings.isConnected||auth.currentUser?.uid!==owner)return;
+      enabled.checked=doc.data()?.enabled===true;
+      minutes.value=String(doc.data()?.minutes||120);
+      save.disabled=service.data()?.enabled!==true;
+      if(save.disabled)policyStatus.textContent='خدمة التصعيد لم تصبح جاهزة بعد.';
+    }).catch(()=>{policyStatus.textContent='تعذّر تحميل إعداد التصعيد.';});
     const alive=()=>status.isConnected&&dialog.open&&auth.currentUser?.uid===owner;
     try{
       const accounts=document.createElement('select');
@@ -844,7 +871,13 @@
     async prepare(store, user, notices) {
       if (!notices.length) return [];
       const sources = ['teacherProfiles','employeeProfiles'];
-      const lists = await Promise.all(sources.map(path=>store.collection(path).where('active','==',true).get({source:'server'})));
+      const [lists,service,policy]=await Promise.all([
+        Promise.all(sources.map(path=>store.collection(path).where('active','==',true).get({source:'server'}))),
+        store.doc('config/assignmentEscalationService').get({source:'server'}).catch(()=>null),
+        store.doc('config/assignmentEscalationPolicy').get({source:'server'}).catch(()=>null)
+      ]);
+      const available=service?.data()?.enabled===true;
+      const tracking=available&&policy?.data()?.enabled===true;
       const profiles = new Map();
       for (const list of lists) for (const doc of list.docs) {
         const data=doc.data(), entry=profiles.get(doc.id)||{names:new Set(),disabled:false};
@@ -852,18 +885,35 @@
         entry.disabled ||= data.loginDisabled===true;
         profiles.set(doc.id,entry);
       }
-      return notices.flatMap(notice=>{
+      const changes=[];
+      const messages=notices.flatMap(notice=>{
         const matches=[...profiles].filter(([,profile])=>!profile.disabled&&profile.names.has(notice.name.trim()));
-        if (matches.length!==1) return [];
+        const assignment=notice.title.startsWith('إسناد');
+        const type=notice.title.includes('مناوبة')?'duty':'coverage';
+        const key=available&&/^[A-Za-z0-9_-]{1,100}$/.test(notice.target||'')?type+'-'+notice.target:null;
+        if(key&&!assignment)changes.push({ref:store.doc('assignmentEscalations/'+key)});
+        if (matches.length!==1){
+          if(key&&assignment)changes.push({ref:store.doc('assignmentEscalations/'+key)});
+          return [];
+        }
         const inbox=store.collection('staffInbox/'+matches[0][0]+'/messages');
-        const kind=notice.title.startsWith('إسناد')?(notice.title.includes('مناوبة')?'duty':'coverage'):'';
+        const kind=assignment?type:'';
         const id=inbox.doc().id;
-        return [{ref:inbox.doc(kind?'assignment-'+kind+'-'+(notice.target?notice.target+'~':'')+id:id),
-          data:{title:notice.title,body:notice.body.slice(0,1000),sender:user,sentAt:firebase.firestore.FieldValue.serverTimestamp()}}];
+        const ref=inbox.doc(kind?'assignment-'+kind+'-'+(notice.target?notice.target+'~':'')+id:id);
+        if(key&&assignment&&tracking)changes.push({ref:store.doc('assignmentEscalations/'+key),
+          data:{recipient:matches[0][0],manager:user,message:ref.id,name:notice.name.slice(0,150),
+            openedAt:firebase.firestore.FieldValue.serverTimestamp()}});
+        return [{ref,data:{title:notice.title,body:notice.body.slice(0,1000),sender:user,sentAt:firebase.firestore.FieldValue.serverTimestamp()}}];
       });
+      messages.escalationChanges=changes;
+      return messages;
     },
     add(transaction, messages) {
       for (const {ref,data} of messages) transaction.set(ref,data);
+      const changes=new Map((messages.escalationChanges||[]).map(change=>[change.ref.path,change]));
+      for(const {ref,data} of changes.values()){
+        if(data)transaction.set(ref,data);else transaction.delete(ref);
+      }
     }
   };
 

@@ -102,6 +102,15 @@ service cloud.firestore {
       data.body is string && data.body.size() > 0 && data.body.size() <= 1000 &&
       data.sender == request.auth.uid && data.sentAt == request.time;
   }
+  match /assignmentEscalations/{id} {
+    allow delete: if admin();
+    allow create, update: if admin() && id.matches('(duty|coverage)-[A-Za-z0-9_-]{1,100}') &&
+      request.resource.data.keys().hasOnly(['recipient','manager','message','name','openedAt']) &&
+      request.resource.data.recipient is string && request.resource.data.recipient.matches('[A-Za-z0-9_-]{1,128}') &&
+      request.resource.data.manager == request.auth.uid && request.resource.data.openedAt == request.time &&
+      request.resource.data.message is string && request.resource.data.message.matches('assignment-'+id+'~[A-Za-z0-9_-]{20}') &&
+      request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 150;
+  }
   match /scheduledStaffNotifications/{messageId} {
     allow read: if admin();
     allow delete: if admin() && resource.data.dueAt > request.time;
