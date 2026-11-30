@@ -37,7 +37,8 @@ function kpis(){
   return list;
 }
 function todo(){
-  const items=[],lc=$('loadCard'),due=$('dueBar'),rem=$('actionReminders');
+  const items=[],lesson=root.CurrentLessonSummary,lc=$('loadCard'),due=$('dueBar'),rem=$('actionReminders');
+  if(lesson?.count)items.push({text:'الحصص الجارية · '+lesson.count+' معلمًا'+(lesson.result?' · '+lesson.result:''),go:'sendCurrentLessonAlert',act:lesson.completed?'عرض حالة التنبيهات':'إرسال تنبيه الحصة'});
   if(lc&&!lc.hidden)items.push({text:'جارٍ تحميل بيانات الأسبوع…',kind:'wait'});
   if(due&&!due.hidden){const b=due.querySelector('b');const t=b?b.textContent.replace('⏰','').trim():'';if(t)items.push({text:t,go:'vSchedule',act:'فتح جدول اليوم'})}
   if(rem&&!rem.hidden&&rem.textContent.trim())items.push({text:'لديك طلبات توقيع أو اعتماد تنتظر إجراءك',scroll:'actionReminders',act:'عرض الطلبات'});
@@ -58,12 +59,13 @@ function paint(){
   if(h.hidden===show)h.hidden=!show;if(!show)return;
   const links=LINKS.filter(([id])=>{const b=$(id);return b&&!b.hidden&&!b.closest('[hidden]')});
   const html='<div class="hd-hero"><p>'+esc(hijri())+'</p><h2>'+(new Date().getHours()<12?'صباح الخير':'مساء الخير')+'، مدير المدرسة</h2><p>ملخص المتابعة وما ينتظر إجراءك اليوم</p></div>'+
-    '<div class="hd-kpis">'+kpis().map(k=>'<div class="hd-kpi"><span>'+esc(k.label)+'</span><strong>'+esc(k.value)+'</strong><small>'+esc(k.hint)+'</small></div>').join('')+'</div>'+
     '<section class="hd-block"><h3>مطلوب الآن</h3><ul class="hd-todo">'+todo().map(t=>'<li class="'+(t.kind||'')+'"><span>'+esc(t.text)+'</span>'+(t.go?'<button type="button" data-go="'+t.go+'">'+esc(t.act)+'</button>':t.scroll?'<button type="button" data-scroll="'+t.scroll+'">'+esc(t.act)+'</button>':'')+'</li>').join('')+'</ul></section>'+
+    '<div class="hd-kpis">'+kpis().map(k=>'<div class="hd-kpi"><span>'+esc(k.label)+'</span><strong>'+esc(k.value)+'</strong><small>'+esc(k.hint)+'</small></div>').join('')+'</div>'+
     '<section class="hd-block"><h3>اختصارات</h3><div class="hd-links">'+links.map(([id,t,n])=>'<button type="button" class="hd-link" data-go="'+id+'"><b>'+esc(t)+'</b><small>'+esc(n)+'</small></button>').join('')+'</div></section>';
   if(html===last)return;last=html;h.innerHTML=html;
 }
 function schedule(){if(!queued){queued=true;queueMicrotask(paint)}}
 new MutationObserver(muts=>{if(host&&muts.every(m=>host.contains(m.target)))return;schedule()}).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
+root.addEventListener("current-lesson-summary",schedule);
 setInterval(schedule,60000);schedule();
 })(window);

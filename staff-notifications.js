@@ -469,7 +469,12 @@
   let lessonCheck = 0;
   let lessonReminderBusy = false;
   let lessonSending = false;
+  function updateLessonSummary(summary) {
+    root.CurrentLessonSummary = summary;
+    root.dispatchEvent(new Event('current-lesson-summary'));
+  }
   if (lessonSendButton) {
+    lessonSendButton.id = 'sendCurrentLessonAlert';
     lessonSendButton.className = send.className;
     lessonSendButton.hidden = true;
     send.after(lessonSendButton);
@@ -611,6 +616,7 @@
           }
           const result = await sendCurrentLessonMessages(fresh.messages,owner);
           status.textContent = 'أُرسل: ' + result.sent + ' · أُرسل سابقًا: ' + result.existing + ' · تعذّر: ' + result.failed;
+          updateLessonSummary({count, completed:!result.failed, result:status.textContent, key:owner + ':' + [...new Set(fresh.messages.map(item => item.ref.id))].sort().join(',')});
           if (result.failed) dispatch.disabled = false;
           else root.ActionReminders.set(lessonReminderGroup, []);
         } catch (error) {
@@ -643,8 +649,11 @@
         completed = sent.every(item => item.exists);
       }
       if (auth.currentUser?.uid !== owner || send.hidden) return;
+      const count = new Set(messages.map(item => item.teacher)).size;
+      const prior = root.CurrentLessonSummary;
+      updateLessonSummary({count, completed, result:prior?.key === key ? prior.result : '', key});
       root.ActionReminders.set(lessonReminderGroup, periods.length && !completed ? [{
-        key, label:'حان وقت إرسال تنبيهات الحصة الحالية للمعلمين',
+        key, lessonManager:true, label:'حان وقت إرسال تنبيهات الحصة الحالية للمعلمين',
         deviceText:'افتح حساب المدير وأرسل تنبيهات الحصة الحالية.',
         open:openCurrentLesson
       }] : []);
@@ -672,7 +681,7 @@
       if (dialog.open) dialog.close();
       content.replaceChildren();
       if (send) { send.hidden = true; reportButton.hidden = true; whatsappButton.hidden = true; scheduleButton.hidden = true; lessonSendButton.hidden = true; }
-      if (send) root.ActionReminders.set(lessonReminderGroup, []);
+      if (send) { updateLessonSummary(null); root.ActionReminders.set(lessonReminderGroup, []); }
       root.ActionReminders.set('staff-broadcasts', []);
       root.ActionReminders.set('staff-inbox', []);
       await root.StaffPush.accountChanged(user).catch(() => {});
@@ -687,7 +696,7 @@
           const message = entry.data();
           return {
             key: user.uid + ':' + group + ':' + entry.id,
-            label: message.title,
+            label: message.title, sentAt:message.sentAt?.toDate(),
             deviceText: 'لديك إشعار من إدارة المدرسة. افتح المنصة للاطلاع عليه.',
             broadcast: true,
             delivered: delivered.has(entry.id),

@@ -17,7 +17,32 @@ function todayLessons(o){
     return Object.assign({},s,{mode:o.mode,range,start:startMin(range),cls:T.classLabel(o.mode,s.classIds[0],o.onsite)})}).filter(s=>s.start!=null).sort((a,b)=>a.start-b.start);
 }
 function due(lessons,nowMin){return lessons.filter(s=>s.start-nowMin<=LEAD&&s.start-nowMin>=-5)}
-const api={riyadhNow,weekOf,startMin,todayLessons,due,LEAD};root.LessonAlerts=api;if(typeof module==='object')module.exports=api;
+function showUpcoming(key, description) {
+  if (!root.TeacherPortal) return;
+  const account = document.getElementById('account');
+  if (!account) return;
+  let panel = document.getElementById('teacherUpcoming');
+  if (!panel) {
+    panel = document.createElement('section');
+    panel.id = 'teacherUpcoming';
+    panel.className = 'teacher-upcoming';
+    panel.setAttribute('aria-label','جدولك اليوم');
+    for (const [kind,title] of [['lesson','الحصة القادمة'],['duty','المناوبة القادمة']]) {
+      const card = document.createElement('article');
+      const heading = document.createElement('h3');
+      const detail = document.createElement('p');
+      heading.textContent = title;
+      detail.dataset.upcoming = kind;
+      detail.textContent = 'جارٍ قراءة الجدول…';
+      card.append(heading,detail);
+      panel.append(card);
+    }
+    account.prepend(panel);
+  }
+  const detail = panel.querySelector('[data-upcoming="' + key + '"]');
+  if (detail.textContent !== description) detail.textContent = description;
+}
+const api={riyadhNow,weekOf,startMin,todayLessons,due,showUpcoming,LEAD};root.LessonAlerts=api;if(typeof module==='object')module.exports=api;
 if(!root.document||!root.firebase)return;
 let name=null,uid=null,week='',modes={},onsite=null,subs={},loading=null,lastLoaded=0;
 const DAY_NAMES=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس'];
@@ -55,6 +80,7 @@ async function load(){
   return promise;
 }
 async function refresh(user){
+  document.getElementById('teacherUpcoming')?.remove();
   uid=user?.uid||null;
   name=null;
   week='';
@@ -71,13 +97,23 @@ async function refresh(user){
   tick();
 }
 async function tick(){
-  if(!name){post([]);if(root.ActionReminders)root.ActionReminders.set('substitutions',[]);return}
-  const now=riyadhNow();if(now.dow<0||now.dow>4){post([]);root.WrittenDuties?.remindToday(now,'holiday',uid);if(root.ActionReminders)root.ActionReminders.set('substitutions',[]);return}
+  if(!name){document.getElementById('teacherUpcoming')?.remove();post([]);if(root.ActionReminders)root.ActionReminders.set('substitutions',[]);return}
+  const now=riyadhNow();if(now.dow<0||now.dow>4){showUpcoming('lesson','لا توجد حصص اليوم');showUpcoming('duty','لا توجد مناوبات اليوم');post([]);root.WrittenDuties?.remindToday(now,'holiday',uid);if(root.ActionReminders)root.ActionReminders.set('substitutions',[]);return}
   const account=uid, key=weekOf(now.date,now.dow);
   if(key!==week||Date.now()-lastLoaded>=120000)await load();
   if(uid!==account||key!==week||!name)return;
   const mode=root.WeekModes?root.WeekModes.dayMode(modes,week,now.dow):'remote';
-  post(due(todayLessons({name,mode,day:now.dow,remote:typeof S!=='undefined'?S:[],onsite}),now.min),now.date);
+  const lessons = todayLessons({name,mode,day:now.dow,remote:typeof S!=='undefined'?S:[],onsite});
+  const upcoming = lessons.filter(lesson => lesson.start >= now.min &&
+    (mode !== 'remote' || !subs[lesson.id]?.t || subs[lesson.id].t === name)).map(lesson => ({
+    start:lesson.start,label:[lesson.subject,lesson.range,lesson.cls].join(' · ')
+  }));
+  if (mode !== 'holiday') {
+    upcoming.push(...mySubstitutions(now).filter(lesson => lesson.day === now.dow && lesson.start >= now.min));
+  }
+  upcoming.sort((a,b) => a.start - b.start);
+  showUpcoming('lesson',upcoming[0]?.label || 'لا توجد حصة أخرى اليوم');
+  post(due(lessons,now.min),now.date);
   root.WrittenDuties?.remindToday(now,mode,uid);
   if(root.ActionReminders)root.ActionReminders.set('substitutions',mode==='holiday'?[]:mySubstitutions(now).map(x=>({label:x.label,open:()=>{const b=document.querySelector('.school-sidebar-links [data-workspace-key="schedule"]');if(b)b.click()}})));
 }

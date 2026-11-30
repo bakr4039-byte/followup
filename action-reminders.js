@@ -6,6 +6,8 @@
   const groups = new Map();
   let host = null, bell = null, panel = null, expanded = false;
   let notificationDialog = null;
+  let notificationView = 'actions';
+  const messageDate = new Intl.DateTimeFormat('ar-SA', {calendar:'gregory',dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Riyadh'});
   let permissionPrompt = null;
   const PROMPT_DISMISSED = 'followup-notification-prompt-dismissed';
   const SEEN = 'reminderSeen';
@@ -130,6 +132,21 @@
       : null;
     if (!links && !recorderHeader) return false;
     if (bell && bell.isConnected) return true;
+    let shortcut = document.getElementById('managerNotificationShortcut');
+    if (document.getElementById('sendStaffNotification') && !shortcut) {
+      shortcut = document.createElement('button');
+      shortcut.type = 'button';
+      shortcut.id = 'managerNotificationShortcut';
+      shortcut.textContent = 'الإشعارات';
+      shortcut.setAttribute('aria-controls', 'notifyPanel');
+      shortcut.onclick = showNotificationDialog;
+      const primary = document.getElementById('sendStaffNotification');
+      shortcut.hidden = primary.hidden;
+      new MutationObserver(() => {
+        shortcut.hidden = primary.hidden;
+      }).observe(primary,{attributes:true,attributeFilter:['hidden']});
+      document.body.append(shortcut);
+    }
     bell = document.createElement('button');
     bell.type = 'button'; bell.id = 'notifyBell'; bell.className = 'nc-bell';
     bell.setAttribute('aria-controls', 'notifyPanel'); bell.setAttribute('aria-expanded', 'false');
@@ -148,7 +165,7 @@
   }
   function paintBell(items) {
     if (!ensureBell()) return;
-    const n = items.length;
+    const n = items.filter(item => !item.broadcast).length;
     bell.replaceChildren();
     const label = document.createElement('span'); label.textContent = 'الإشعارات'; bell.appendChild(label);
     if (n) { const c = document.createElement('b'); c.className = 'nc-count'; c.textContent = String(n); bell.appendChild(c); }
@@ -156,10 +173,32 @@
     const toggle = document.getElementById('schoolSidebarToggle');
     if (toggle) { if (n) toggle.dataset.count = String(n); else delete toggle.dataset.count; }
     panel.replaceChildren();
-    if (!n) { const p = document.createElement('p'); p.className = 'nc-empty'; p.textContent = 'لا توجد إشعارات تحتاج إجراء.'; panel.appendChild(p); }
-    for (const item of items) {
+    const views = document.createElement('div');
+    views.className = 'nc-actions';
+    for (const [key, title] of [['actions','تحتاج إجراء'],['inbox','الرسائل الواردة']]) {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.textContent = title;
+      tab.setAttribute('aria-pressed', String(notificationView === key));
+      tab.onclick = () => {
+        notificationView = key;
+        paintBell(items);
+        panel.querySelector('[aria-pressed="true"]')?.focus();
+      };
+      views.append(tab);
+    }
+    panel.append(views);
+    const visible = items.filter(item => Boolean(item.broadcast) === (notificationView === 'inbox'));
+    if (!visible.length) { const p = document.createElement('p'); p.className = 'nc-empty'; p.textContent = notificationView === 'inbox' ? 'لا توجد رسائل واردة.' : 'لا توجد إشعارات تحتاج إجراء.'; panel.appendChild(p); }
+    for (const item of visible) {
       const row = document.createElement('div'); row.className = 'nc-item';
       const text = document.createElement('p'); text.textContent = item.label; row.appendChild(text);
+      if (item.sentAt instanceof Date && Number.isFinite(item.sentAt.getTime())) {
+        const time = document.createElement('time');
+        time.dateTime = item.sentAt.toISOString();
+        time.textContent = messageDate.format(item.sentAt);
+        row.append(time);
+      }
       const actions = document.createElement('div'); actions.className = 'nc-actions';
       const go = document.createElement('button'); go.type = 'button'; go.textContent = 'فتح';
       go.onclick = event => {
@@ -169,7 +208,7 @@
       };
       const wa = document.createElement('a'); wa.textContent = 'واتساب'; wa.target = '_blank'; wa.rel = 'noopener';
       wa.href = 'https://wa.me/?text=' + encodeURIComponent(item.label + '\n' + root.location.origin + root.location.pathname);
-      actions.append(go); if (!item.broadcast) actions.append(wa); row.appendChild(actions); panel.appendChild(row);
+      actions.append(go); if (!item.broadcast && !item.lessonManager) actions.append(wa); row.appendChild(actions); panel.appendChild(row);
     }
     const en = document.createElement('button');
     en.type = 'button'; en.className = 'nc-enable';
@@ -214,7 +253,9 @@
       host.setAttribute('aria-label', 'طلبات تحتاج إجراء منك');
       host.style.cssText = 'margin:16px auto;padding:18px;max-width:1100px;background:#fff6df;color:#573b09;border:2px solid #c7922d;border-radius:16px;position:relative;z-index:20';
       const account = document.getElementById('account');
-      (account || document.querySelector('main') || document.body).prepend(host);
+      const upcoming = document.getElementById('teacherUpcoming');
+      if (upcoming) upcoming.after(host);
+      else (account || document.body).prepend(host);
     }
     host.hidden = !requests.length;
     host.replaceChildren();

@@ -47,6 +47,10 @@ api.remindToday = (now, mode, teacherUid) => {
     const time = root.SchoolTimetable?.onsiteDutyTime(duty.part);
     return {duty, time, start: root.LessonAlerts.startMin(time)};
   }).filter(entry => entry.start !== null);
+  const nextDuty = scheduled.filter(entry => entry.start >= now.min).sort((a,b) => a.start - b.start)[0];
+  root.LessonAlerts.showUpcoming?.('duty', nextDuty
+    ? [nextDuty.duty.title, nextDuty.time, nextDuty.duty.place].join(' · ')
+    : 'لا توجد مناوبة أخرى اليوم');
   const items = root.LessonAlerts.due(scheduled, now.min).map(({duty, time}) => ({
       key: teacherUid + ':' + now.date + ':duty:' + duty.path.join('/'),
       label: duty.title + ' · ' + duty.place + ' · ' + time,
