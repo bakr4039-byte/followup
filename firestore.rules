@@ -79,7 +79,7 @@ service cloud.firestore {
         teacher() && get(/databases/$(database)/documents/teacherProfiles/$(request.auth.uid)).data.get('loginDisabled', false) != true &&
         remoteLesson(parts[1],parts[0]) && (ownTeacher(parts[0]) || subTeacher(parts[1],parts[0]));
     }
-    allow get: if fullRead() || ownStaff(id) || teacherWeeklyLink();
+    allow get: if fullRead() || ownStaff(catalogId(id)) || teacherWeeklyLink();
     allow list: if fullRead();
     allow write: if admin() || supervisor(id);
   }
