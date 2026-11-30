@@ -21,6 +21,23 @@
     } catch (error) { /* Some browser modes disable storage. */ }
   }
 
+  async function subscriptionId(endpoint) {
+    const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint));
+    return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2,'0')).join('');
+  }
+
+  async function reportReadiness(owner, id, force = false) {
+    if (!owner || current() !== owner) return;
+    const key = 'followup-push-verified:' + owner + ':' + id;
+    try {
+      if (!force && Date.now() - Number(localStorage.getItem(key)) < 86400000) return;
+    } catch (error) { /* Storage is optional. */ }
+    await firebase.firestore().doc('staffPushReadiness/' + owner).set({
+      deviceId:id,verifiedAt:firebase.firestore.FieldValue.serverTimestamp()
+    });
+    try { localStorage.setItem(key,String(Date.now())); } catch (error) {}
+  }
+
   async function accountChanged(user) {
     if (!supported()) return;
     const next = user?.uid;
@@ -35,6 +52,7 @@
       const subscription = await registration?.pushManager.getSubscription();
       if (owner === next) {
         enabled = uid === next && Boolean(subscription) && Notification.permission === 'granted';
+        if (enabled) subscriptionId(subscription.endpoint).then(id => reportReadiness(next,id)).catch(() => {});
         return;
       }
       if (subscription) await subscription.unsubscribe();
@@ -68,14 +86,14 @@
     subscription ||= await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes});
     try {
       const {endpoint, keys} = subscription.toJSON();
-      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
-      const id = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+      const id = await subscriptionId(endpoint);
       if (owner !== current()) throw new Error('تغيّر الحساب. أعد تفعيل الإشعارات.');
       await db.doc('staffPushAccounts/' + owner + '/staffPushDevices/' + id).set({
         uid: owner, endpoint, auth: keys.auth.replace(/=+$/, ''), p256dh: keys.p256dh.replace(/=+$/, ''),
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
       });
       if (owner !== current()) throw new Error('تغيّر الحساب. أعد تفعيل الإشعارات.');
+      reportReadiness(owner,id,true).catch(() => {});
       remember(owner);
       enabled = true;
     } catch (error) {
