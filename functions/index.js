@@ -2,8 +2,9 @@
 
 const {createHash} = require('node:crypto');
 const {initializeApp} = require('firebase-admin/app');
-const {getFirestore} = require('firebase-admin/firestore');
+const {getFirestore, FieldValue, Timestamp} = require('firebase-admin/firestore');
 const {onDocumentCreated} = require('firebase-functions/v2/firestore');
+const {onSchedule} = require('firebase-functions/v2/scheduler');
 const {defineJsonSecret} = require('firebase-functions/params');
 const webPush = require('web-push');
 
@@ -80,3 +81,30 @@ exports.staffBroadcastPush = onDocumentCreated({...options, document: 'staffNoti
   event => deliver(event));
 exports.staffInboxPush = onDocumentCreated({...options, document: 'staffInbox/{uid}/messages/{id}'},
   event => deliver(event, event.params.uid));
+
+
+exports.dispatchScheduledStaffNotifications = onSchedule({
+  region: 'europe-west1', schedule: 'every 1 minutes', timeZone: 'Asia/Riyadh'
+}, async () => {
+  const readiness = db.doc('config/scheduled-staff-notifications');
+  if ((await readiness.get()).get('enabled') !== true) await readiness.set({enabled:true});
+  const now = Timestamp.now();
+  const queue = await db.collection('scheduledStaffNotifications')
+    .where('dueAt', '<=', now).orderBy('dueAt').limit(100).get();
+  for (const job of queue.docs) {
+    await db.runTransaction(async transaction => {
+      const current = await transaction.get(job.ref);
+      if (!current.exists || current.get('dueAt').toMillis() > now.toMillis()) return;
+      const {title, body, sender, recipient} = current.data();
+      const senderAccess = await transaction.get(db.doc('staffAccess/' + sender));
+      const senderProfile = await transaction.get(db.doc('employeeProfiles/' + sender));
+      if (senderAccess.get('active') === true && senderAccess.get('role') === -1 &&
+          senderProfile.get('loginDisabled') !== true && (!recipient || await activeRecipient(recipient))) {
+        const path = recipient ? 'staffInbox/' + recipient + '/messages' : 'staffNotifications';
+        transaction.create(db.doc(path + '/scheduled-' + current.id),
+          {title, body, sender, sentAt:FieldValue.serverTimestamp()});
+      }
+      transaction.delete(job.ref);
+    });
+  }
+});
