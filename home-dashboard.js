@@ -26,6 +26,16 @@ function ensure(){
   host=document.createElement('section');host.id='schoolSection-home';host.className='school-workspace-section hd-home';host.hidden=true;
   host.setAttribute('aria-label','الصفحة الرئيسية');
   host.addEventListener('click',e=>{
+    const ready=e.target.closest('[data-ready-action]');
+    if(ready){
+      const F=root.__FUACC,key=ready.dataset.readyAction;
+      if(key==='schedule')F?.openTodaySchedule?.();
+      if(key==='lesson')F?.openTodayRemote?.(ready.dataset.lesson);
+      if(key==='coverage')root.DayReadinessUI?.openCoverage();
+      if(key==='duty')$('vSchoolDuty')?.click();
+      if(key==='report')F?.openOverdueReport?.();
+      return;
+    }
     const operation=e.target.closest('[data-operation]');
     if(operation){const id=operation.dataset.operation;if(['followup','daily','readiness'].includes(id))root.ManagerOperations?.[id]?.();return}
     const reminder=e.target.closest('[data-remind]');
@@ -45,10 +55,11 @@ function kpis(){
 }
 function todo(){
   const items=[],lesson=root.CurrentLessonSummary,lc=$('loadCard'),rem=$('actionReminders');
-  if(lesson?.count)items.push({text:'الحصص الجارية · '+lesson.count+' معلمًا'+(lesson.result?' · '+lesson.result:''),go:'sendCurrentLessonAlert',act:lesson.completed?'عرض حالة التنبيهات':'إرسال تنبيه الحصة'});
+  const mode=root.__FUACC?.todayReadiness?.()?.mode;
+  if(mode==='remote'&&lesson?.count)items.push({text:'الحصص الجارية · '+lesson.count+' معلمًا'+(lesson.result?' · '+lesson.result:''),go:'sendCurrentLessonAlert',act:lesson.completed?'عرض حالة التنبيهات':'إرسال تنبيه الحصة'});
   if(lc&&!lc.hidden)items.push({text:'جارٍ تحميل بيانات الأسبوع…',kind:'wait'});
   const overdue=root.__FUACC?.overdueLessons?.() || [];
-  if (overdue.length) {
+  if (mode==='remote' && overdue.length) {
     items.push({text:'حصص انتهت ولم تُرصد: '+overdue.length,go:'dueAll',act:'عرض سجل الحصص'});
     for(const lesson of overdue.slice(0,5)) items.push({text:lesson.label,overdue:lesson.id,act:'فتح الحصة'});
   }
@@ -68,6 +79,30 @@ function homeButton(show){
   else if(links.firstElementChild!==b)links.prepend(b);
   if(b.hidden===show)b.hidden=!show;
 }
+function readinessHTML(){
+  const day=root.__FUACC?.todayReadiness?.();
+  const btn=(key,title,id='')=>'<button type="button" data-ready-action="'+key+'"'+(id?' data-lesson="'+esc(id)+'"':'')+'>'+esc(title)+'</button>';
+  const row=(label,action='')=>'<li><span>'+esc(label)+'</span>'+action+'</li>';
+  if(!day)return '<section class="hd-block"><h3>جاهزية اليوم</h3><p>جارٍ تحميل نوع الدوام…</p></section>';
+  const modes={onsite:'حضوري',remote:'عن بُعد',holiday:'إجازة'};
+  let entries='';
+  if(day.mode==='holiday')entries=row('لا توجد حصص أو متطلبات رصد اليوم.');
+  else if(!day.viewingCurrent)entries=row('أنت تعرض أسبوعًا آخر.',btn('schedule','فتح اليوم'));
+  else if(day.mode==='onsite'){
+    entries+=row(day.scheduled==null?'جدول الحصص الحضورية غير متاح حاليًا':'الحصص الحضورية: '+day.scheduled,btn('schedule','فتح الجدول الحضوري'));
+    entries+=row(day.coverage==null?'جارٍ التحقق من حصص الانتظار':'حصص تحتاج انتظار: '+day.coverage.filter(item=>!item.substitute).length,
+      day.coverage==null?'':btn('coverage','إدارة الغياب والانتظار'));
+    entries+=row(day.duties?'مناوبات اليوم: '+day.duties.total+' · تحتاج إسناد: '+day.duties.unassigned.length:'بيانات المناوبات غير متاحة لهذا اليوم',btn('duty','فتح المناوبات'));
+    if(day.duties)entries+=day.duties.unassigned.slice(0,5).map(label=>row(label)).join('');
+  }else{
+    entries+=row(day.missing==null?'جارٍ التحقق من الروابط':'حصص تحتاج رابطًا: '+day.missing.length,btn('schedule','فتح الجدول'));
+    entries+=(day.missing||[]).slice(0,5).map(item=>row(item.label,btn('lesson','إضافة الرابط',item.id))).join('');
+    entries+=row('الحصص الجارية: '+day.active.length,btn('schedule','عرض الحصص'));
+    entries+=row(day.overdue==null?'جارٍ التحقق من الرصد':'حصص اليوم المنتهية بلا رصد: '+day.overdue,
+      day.overdue?btn('report','عرض سجل الحصص'):'');
+  }
+  return '<section class="hd-block" aria-label="جاهزية اليوم"><h3>جاهزية اليوم · '+esc(day.title)+' · '+modes[day.mode]+'</h3><ul class="hd-todo">'+entries+'</ul></section>';
+}
 function paint(){
   queued=false;const h=ensure();if(!h)return;
   const show=!!(root.__FUACC&&root.__FUACC.state&&root.__FUACC.state.role===-1);
@@ -75,6 +110,7 @@ function paint(){
   if(h.hidden===show)h.hidden=!show;if(!show)return;
   const links=LINKS.filter(([id])=>{const b=$(id);return id==='teacherLinkAudit'?Boolean(root.SchoolTimetable?.openLinkAudit):b&&!b.hidden&&!b.closest('[hidden]')});
   const html='<div class="hd-hero"><p>'+esc(hijri())+'</p><h2>'+(new Date().getHours()<12?'صباح الخير':'مساء الخير')+'، مدير المدرسة</h2><p>ملخص المتابعة وما ينتظر إجراءك اليوم</p></div>'+
+    readinessHTML()+
     '<section class="hd-block"><h3>مطلوب الآن</h3><ul class="hd-todo">'+todo().map(t=>'<li class="'+(t.kind||'')+'"><span>'+esc(t.text)+'</span>'+(t.overdue?'<button type="button" data-overdue="'+esc(t.overdue)+'">'+esc(t.act)+'</button><button type="button" data-remind="'+esc(t.overdue)+'">ذكّر المسؤول</button>':t.go?'<button type="button" data-go="'+t.go+'">'+esc(t.act)+'</button>':t.scroll?'<button type="button" data-scroll="'+t.scroll+'">'+esc(t.act)+'</button>':'')+'</li>').join('')+'</ul></section>'+
     '<div class="hd-kpis">'+kpis().map(k=>'<div class="hd-kpi"><span>'+esc(k.label)+'</span><strong>'+esc(k.value)+'</strong><small>'+esc(k.hint)+'</small></div>').join('')+'</div>'+
     '<section class="hd-block"><h3>تقارير المتابعة</h3><div class="hd-links">'+OPERATIONS.map(([id,title])=>'<button type="button" class="hd-link" data-operation="'+id+'"><b>'+esc(title)+'</b></button>').join('')+'</div></section>'+
@@ -323,4 +359,79 @@ setInterval(schedule,60000);schedule();
     request++;
     if (dialog?.open) dialog.close();
   });
+})(window);
+
+/* Daily actions based on the selected school mode. */
+(function (root) {
+  'use strict';
+  const F=root.__FUACC;
+  if(!F||!root.document||root.TeacherPortal||root.EmployeePortal)return;
+  if(new URLSearchParams(root.location.search).get('embedded')==='1')return;
+  const el=(tag,text)=>{const node=document.createElement(tag);if(text!=null)node.textContent=text;return node;};
+  const button=(title,handler)=>{
+    const node=el('button',title);node.type='button';node.className='btn';node.onclick=handler;return node;
+  };
+  let dialog;
+  function openCoverage(){
+    const plan=F.onsiteCoveragePlan();
+    if(!plan)return;
+    if(!dialog){
+      dialog=el('dialog');dialog.dir='rtl';
+      dialog.setAttribute('aria-label','حصص الانتظار الحضورية');
+      dialog.style.cssText='width:min(48rem,calc(100% - 24px));max-height:85vh;padding:18px;border:1px solid #bedad0;border-radius:16px;color:#123e36';
+      document.body.append(dialog);
+    }
+    const absent=new Set(plan.absent);
+    const assignments={...plan.assignments};
+    const names=[...new Set(plan.rows.map(row=>row.teacher).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
+    const status=el('p');status.setAttribute('role','status');
+    const rows=el('section');
+    const field=el('label','سجّل المعلم الغائب ');
+    const select=el('select');
+    select.add(new Option('اختر اسم المعلم',''));
+    function refresh(){
+      select.replaceChildren(new Option('اختر اسم المعلم',''));
+      for(const name of names.filter(name=>!absent.has(name)))select.add(new Option(name,name));
+      rows.replaceChildren();
+      for(const name of absent){
+        const group=el('section');
+        group.style.marginBlock='12px';
+        group.append(el('h3',name),button('إلغاء تسجيل الغياب',()=>{
+          absent.delete(name);
+          for(const row of plan.rows.filter(row=>row.teacher===name))delete assignments[row.id];
+          refresh();
+        }));
+        for(const row of plan.rows.filter(row=>row.teacher===name)){
+          const label=el('label',row.subject+' · '+row.classLabel+' · الحصة '+row.period+' ');
+          label.style.display='block';
+          const field=el('select');
+          field.add(new Option('تحتاج معلم انتظار',''));
+          for(const teacher of [...plan.teacherNames].sort((a,b)=>a.localeCompare(b,'ar')).filter(other=>!absent.has(other))){
+            const conflict=plan.rows.some(candidate=>F.onsitePeriodsOverlap(row,candidate)&&
+              (candidate.teacher===teacher&&!absent.has(teacher)||candidate.id!==row.id&&assignments[candidate.id]===teacher));
+            if(!conflict)field.add(new Option(teacher,teacher));
+          }
+          field.value=assignments[row.id]||'';
+          field.onchange=()=>{if(field.value)assignments[row.id]=field.value;else delete assignments[row.id];refresh()};
+          label.append(field);
+          group.append(label);
+        }
+        rows.append(group);
+      }
+      if(!absent.size)rows.append(el('p','لم يُسجّل غياب معلمين لهذا اليوم.'));
+    }
+    field.append(select);
+    const add=button('إضافة',()=>{if(!select.value)return;absent.add(select.value);for(const id of Object.keys(assignments))if(assignments[id]===select.value)delete assignments[id];refresh()});
+    const save=button('حفظ الغياب والإسناد',async()=>{
+      save.disabled=true;
+      try{
+        await F.saveOnsiteCoverage(plan,[...absent],assignments);
+        dialog.close();
+      }catch(error){status.textContent=error.message||'تعذّر الحفظ.';save.disabled=false}
+    });
+    refresh();
+    dialog.replaceChildren(el('h2','حصص الانتظار الحضورية'),field,add,rows,status,save,button('إغلاق',()=>dialog.close()));
+    if(!dialog.open)dialog.showModal();
+  }
+  root.DayReadinessUI={openCoverage};
 })(window);
