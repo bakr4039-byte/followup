@@ -93,7 +93,7 @@ service cloud.firestore {
   }
   match /staffInbox/{uid}/messages/{messageId} {
     allow get: if admin() || receivesStaffNotifications() && request.auth.uid == uid;
-    allow list: if request.query.limit <= 40 && receivesStaffNotifications() && request.auth.uid == uid;
+    allow list: if request.query.limit <= 40 && (admin() || receivesStaffNotifications() && request.auth.uid == uid);
     allow create: if validStaffNotification();
   }
   match /config/staffWebPush {
