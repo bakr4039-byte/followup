@@ -94,3 +94,21 @@ body:has(> .drawer:not([hidden])) #schoolSidebarToggle{display:none!important}
   #schoolWorkspace div:has(> table){overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
   #schoolWorkspace input[type=file]{max-width:100%}
 }
+
+/* Keep report controls and modal forms usable on narrow touch screens. */
+@media (max-width:760px){
+  dialog[open]{box-sizing:border-box;max-inline-size:calc(100% - 16px);max-block-size:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain}
+  dialog[open] section,dialog[open] form,dialog[open] fieldset{min-inline-size:0;max-inline-size:100%;box-sizing:border-box}
+  dialog[open] fieldset{margin-inline:0}
+  dialog[open] :is(input,textarea,select){max-inline-size:100%;box-sizing:border-box;font-size:16px}
+  dialog[open] :is(input:not([type=checkbox]):not([type=radio]),select,button){min-block-size:44px}
+  dialog[open] :is(td,th,article,label){overflow-wrap:anywhere}
+  dialog[open] table{max-inline-size:100%;font-size:.875rem}
+  .au-cards,.hd-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+  .hd-todo li{flex-wrap:wrap}
+  .hd-todo li>span{min-inline-size:0;overflow-wrap:anywhere}
+  #studentAttendance :is(input,select,textarea){max-inline-size:100%;box-sizing:border-box;font-size:16px}
+  #studentAttendance :is(button,select){min-block-size:44px}
+  #account .welcome h2{font-size:clamp(1.25rem,6vw,1.625rem);overflow-wrap:anywhere}
+  #account .welcome .actions{min-inline-size:0;flex-wrap:wrap}
+}
