@@ -772,15 +772,54 @@
       open.textContent = recipient.value === '__all_staff__' ? 'بدء الإرسال للجميع' : 'فتح واتساب';
       open.disabled = recipient.options.length <= 1;
     }
-    recipient.addEventListener('change', resetQueue);
-    form.elements.message.addEventListener('input', resetQueue);
+    const picker = document.createElement('fieldset');
+    picker.hidden = true;
+    picker.innerHTML = '<legend>اختر المنسوبين المستلمين</legend>' +
+      '<button type="button" data-select-all>تحديد الكل</button> ' +
+      '<button type="button" data-clear-all>إلغاء تحديد الكل</button> ' +
+      '<span data-count aria-live="polite"></span><div data-names style="max-height:220px;overflow:auto"></div>';
+    recipient.closest('label').after(picker);
+    const names = picker.querySelector('[data-names]');
+    const count = picker.querySelector('[data-count]');
+    const checkboxes = [];
+    function refreshRecipients() {
+      picker.hidden = recipient.value !== '__all_staff__';
+      resetQueue();
+      if (picker.hidden) return;
+      const selected = checkboxes.filter(box => box.checked).length;
+      count.textContent = selected + ' من ' + checkboxes.length + ' محدد';
+      open.textContent = 'بدء الإرسال للمحددين';
+      open.disabled = selected === 0;
+    }
+    function markAll(checked) {
+      checkboxes.forEach(box => { box.checked = checked; });
+      refreshRecipients();
+    }
+    picker.querySelector('[data-select-all]').onclick = () => markAll(true);
+    picker.querySelector('[data-clear-all]').onclick = () => markAll(false);
+    names.addEventListener('change', refreshRecipients);
+    recipient.addEventListener('change', refreshRecipients);
+    form.elements.message.addEventListener('input', refreshRecipients);
     loadRecipients(recipient, true).then(() => {
       if (recipient.options.length <= 1) {
         status.textContent = 'لا توجد أرقام جوال مسجلة للمنسوبين.';
         return;
       }
+      for (const option of recipient.options) {
+        const number = normalizeWhatsAppNumber(option.dataset.phone);
+        if (!number) continue;
+        const label = document.createElement('label');
+        label.style.display = 'block';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = true;
+        box.value = number;
+        label.append(box, ' ' + option.textContent);
+        names.append(label);
+        checkboxes.push(box);
+      }
       recipient.options[0].after(new Option('جميع المنسوبين المسجّلة أرقامهم', '__all_staff__'));
-      resetQueue();
+      refreshRecipients();
     }).catch(() => { status.textContent = 'تعذّر تحميل المنسوبين. حاول مرة أخرى.'; });
 
     form.onsubmit = event => {
@@ -798,9 +837,8 @@
       }
       if (!queue.length) {
         const contacts = new Map();
-        for (const option of recipient.options) {
-          const number = normalizeWhatsAppNumber(option.dataset.phone);
-          if (number && !contacts.has(number)) contacts.set(number, option.textContent);
+        for (const box of checkboxes) {
+          if (box.checked && !contacts.has(box.value)) contacts.set(box.value, box.parentElement.textContent.trim());
         }
         queue = [...contacts];
       }
