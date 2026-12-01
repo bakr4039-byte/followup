@@ -762,20 +762,59 @@
     const recipient = form.elements.recipient;
     const status = form.querySelector('[role="status"]');
     const open = form.querySelector('button');
-    loadRecipients(recipient, true).then(() => {
-      status.textContent = recipient.options.length > 1 ? '' : 'لا توجد أرقام جوال مسجلة للمنسوبين.';
+    const owner = auth.currentUser.uid;
+    let queue = [];
+    let next = 0;
+    function resetQueue() {
+      queue = [];
+      next = 0;
+      status.textContent = '';
+      open.textContent = recipient.value === '__all_staff__' ? 'بدء الإرسال للجميع' : 'فتح واتساب';
       open.disabled = recipient.options.length <= 1;
-    }).catch(() => { status.textContent = 'تعذّر تحميل المنسوبين. حاول مرة أخرى.'; });
-    form.onsubmit = event => {
-      event.preventDefault();
-      if (!auth.currentUser || send.hidden) return;
-      const number = recipient.selectedOptions[0]?.dataset.phone;
-      const message = form.elements.message.value.trim();
-      if (!number || !message) {
-        status.textContent = 'اختر المنسوب واكتب نص الرسالة.';
+    }
+    recipient.addEventListener('change', resetQueue);
+    form.elements.message.addEventListener('input', resetQueue);
+    loadRecipients(recipient, true).then(() => {
+      if (recipient.options.length <= 1) {
+        status.textContent = 'لا توجد أرقام جوال مسجلة للمنسوبين.';
         return;
       }
-      root.open('https://wa.me/' + number + '?text=' + encodeURIComponent(message), '_blank', 'noopener,noreferrer');
+      recipient.options[0].after(new Option('جميع المنسوبين المسجّلة أرقامهم', '__all_staff__'));
+      resetQueue();
+    }).catch(() => { status.textContent = 'تعذّر تحميل المنسوبين. حاول مرة أخرى.'; });
+
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (auth.currentUser?.uid !== owner || send.hidden) return;
+      const message = form.elements.message.value.trim();
+      if (!message || !recipient.value) {
+        status.textContent = 'اختر المستلمين واكتب نص الرسالة.';
+        return;
+      }
+      if (recipient.value !== '__all_staff__') {
+        const number = recipient.selectedOptions[0]?.dataset.phone;
+        if (number) root.open('https://wa.me/' + number + '?text=' + encodeURIComponent(message), '_blank', 'noopener,noreferrer');
+        return;
+      }
+      if (!queue.length) {
+        const contacts = new Map();
+        for (const option of recipient.options) {
+          const number = normalizeWhatsAppNumber(option.dataset.phone);
+          if (number && !contacts.has(number)) contacts.set(number, option.textContent);
+        }
+        queue = [...contacts];
+      }
+      const contact = queue[next];
+      if (!contact) {
+        status.textContent = 'لا توجد أرقام صالحة للإرسال.';
+        return;
+      }
+      const [number, name] = contact;
+      root.open('https://web.whatsapp.com/send?phone=' + number + '&text=' + encodeURIComponent(message), '_blank', 'noopener,noreferrer');
+      next++;
+      status.textContent = 'آخر محادثة طُلب فتحها: ' + name + ' (' + next + ' من ' + queue.length + '). اضغط إرسال داخل واتساب ويب.';
+      open.disabled = next === queue.length;
+      if (!open.disabled) open.textContent = 'فتح محادثة المنسوب التالي';
     };
   }
 
