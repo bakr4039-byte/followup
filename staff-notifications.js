@@ -680,6 +680,22 @@
           p.textContent = note;
           results.append(p);
         }
+        const queue = [];
+        if (ready) {
+          let next = 0;
+          const progress = document.createElement('p');
+          progress.setAttribute('role', 'status');
+          progress.textContent = 'الرسائل الجاهزة: ' + ready;
+          const batch = action('بدء الإرسال للجميع عبر واتساب ويب', () => {
+            if (auth.currentUser?.uid !== owner || send.hidden) return;
+            const recipient = queue[next++];
+            root.open(recipient.url, '_blank', 'noopener,noreferrer');
+            progress.textContent = 'آخر محادثة طُلب فتحها: ' + recipient.name + ' (' + next + ' من ' + ready + '). اضغط إرسال في واتساب ويب.';
+            batch.disabled = next === ready;
+            if (!batch.disabled) batch.textContent = 'فتح محادثة المعلم التالي';
+          });
+          results.append(batch, progress);
+        }
         for (const person of recipients) {
           const card = document.createElement('article');
           card.style.cssText = 'border-top:1px solid #bedad0;padding:10px 0';
@@ -703,9 +719,11 @@
           phones.textContent = [...person.phones].map(number=>'+'+number).join(' / ');
           if(person.phones.size)card.append(phones);
           if (person.phones.size === 1 && !shared(person)) {
+            const url = 'https://web.whatsapp.com/send?phone=' + [...person.phones][0] + '&text=' + encodeURIComponent(message);
+            queue.push({name: person.name, url});
             const button = action('فتح واتساب', () => {
               if (auth.currentUser?.uid !== owner || send.hidden) return;
-              root.open('https://wa.me/' + [...person.phones][0] + '?text=' + encodeURIComponent(message), '_blank', 'noopener,noreferrer');
+              root.open(url, '_blank', 'noopener,noreferrer');
               button.textContent = 'فتح واتساب مرة أخرى';
             });
             card.append(button);
