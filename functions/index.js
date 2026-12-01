@@ -7,6 +7,7 @@ const {onDocumentCreated, onDocumentWritten} = require('firebase-functions/v2/fi
 const {onSchedule} = require('firebase-functions/v2/scheduler');
 const {defineJsonSecret} = require('firebase-functions/params');
 const webPush = require('web-push');
+const scheduleReminders = require('./schedule-reminders');
 
 initializeApp();
 const db = getFirestore();
@@ -48,7 +49,10 @@ async function deliver(event, uid) {
       employee?.active===true ? 'employee.html' : teacher?.active===true ? 'teacher.html' : '';
     if(page)target=page+'#'+event.data.id;
   }
-  const payload = JSON.stringify(target ? {tag,target} : {tag});
+  const scheduleReminder = uid && /^schedule-reminder-[a-f0-9]{32}$/.test(event.data.id) &&
+    event.data.get('sender') === 'system';
+  const reminder = scheduleReminder ? (event.data.get('title') === 'تذكير بالمناوبة' ? 'duty' : 'lesson') : undefined;
+  const payload = JSON.stringify({tag, target, reminder});
   const active = new Map();
   let batch = [];
   let failures = 0;
@@ -63,7 +67,7 @@ async function deliver(event, uid) {
 
     try {
       await webPush.sendNotification({endpoint, keys: {auth, p256dh}}, payload, {
-        TTL: 3600,
+        TTL: scheduleReminder ? 300 : 3600,
         topic: tag,
         timeout: 8000,
         vapidDetails: keys
@@ -143,7 +147,7 @@ async function escalateUnconfirmedAssignments(now){
 }
 exports.dispatchScheduledStaffNotifications = onSchedule({
   region: 'europe-west1', schedule: 'every 1 minutes', timeZone: 'Asia/Riyadh'
-}, async () => {
+}, async event => {
   const health=db.doc('config/ops-health-scheduler');
   try{
     const readiness = db.doc('config/scheduled-staff-notifications');
@@ -170,6 +174,7 @@ exports.dispatchScheduledStaffNotifications = onSchedule({
     const escalationService=db.doc('config/assignmentEscalationService');
     if((await escalationService.get()).get('enabled')!==true)await escalationService.set({enabled:true});
     await escalateUnconfirmedAssignments(now);
+    await scheduleReminders.dispatch(db, FieldValue.serverTimestamp(), event.scheduleTime);
     await health.set({lastSuccess:FieldValue.serverTimestamp()},{merge:true});
   }catch(error){
     const code=String(error.code||'unknown').replace(/[^a-z0-9/-]/gi,'').slice(0,60)||'unknown';

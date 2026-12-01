@@ -13,6 +13,9 @@
     "singleProjectMode": true
   },
   "functions": {
-    "source": "functions"
+    "source": "functions",
+    "predeploy": [
+      "node functions/prepare-schedule-reminders.cjs"
+    ]
   }
 }
