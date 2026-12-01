@@ -14,12 +14,12 @@ function startMinute(range) {
   return (hour < 6 && time[1].length === 1 ? hour + 12 : hour) * 60 + Number(time[2]);
 }
 
-function dueEvents({date, day, minute, mode, onsite, coverage, substitutions, duties}) {
+function dueEvents({date, day, minute, mode, onsite, coverage, substitutions, duties}, lead = 5) {
   if (!['onsite', 'remote'].includes(mode)) return [];
   const events = [];
   const add = (kind, id, name, range, details) => {
     const start = startMinute(range);
-    if (name && start !== null && start - minute === 5) events.push({kind, id, name, range, details});
+    if (name && start !== null && start - minute === lead) events.push({kind, id, name, range, details});
   };
   const sessions = mode === 'onsite' ? T.onsiteSessions(onsite) : T.remoteSessions(remote);
   for (const session of sessions) {
@@ -39,6 +39,32 @@ function dueEvents({date, day, minute, mode, onsite, coverage, substitutions, du
     }
   }
   return events;
+}
+
+async function createNotice(db, uid, id, title, body, sentAt) {
+  try {
+    await db.doc('staffInbox/' + uid + '/messages/schedule-reminder-' + id).create({
+      title, body: body.slice(0,1000), sender:'system', sentAt
+    });
+  } catch (error) {
+    if (error.code !== 6 && error.code !== 'already-exists') throw error;
+  }
+}
+
+async function notifyManagers(db, date, minute, events, sentAt) {
+  if (!events.length) return;
+  const managers = await db.collection('staffAccess').where('role','==',-1).get();
+  const active = managers.docs.filter(doc => doc.get('active') === true);
+  if (!active.length) return;
+  const profiles = await db.getAll(...active.map(doc => db.doc('employeeProfiles/' + doc.id)));
+  const lessons = events.filter(event => event.kind === 'lesson').length;
+  const duties = events.length - lessons;
+  const counts = [lessons ? 'الحصص: ' + lessons : '', duties ? 'المناوبات: ' + duties : ''].filter(Boolean);
+  const title = 'بداية الحصص والمناوبات';
+  const body = [counts.join(' · '), ...events.map(event => event.details + ' — ' + event.name)].join('\n');
+  const id = createHash('sha256').update([date,'manager',minute].join('|')).digest('hex').slice(0,32);
+  await Promise.all(active.map((doc, i) => profiles[i].get('loginDisabled') === true ?
+    null : createNotice(db, doc.id, id, title, body, sentAt)));
 }
 
 async function dispatch(db, sentAt, tick) {
@@ -62,7 +88,9 @@ async function dispatch(db, sentAt, tick) {
   const data = snaps.map(doc => doc.data());
   const schedule = mode === 'onsite' ? {onsite:data[0], coverage:data[1]?.days, duties:data[2]} :
     {substitutions:data[0]};
-  const events = dueEvents({date, day, minute, mode, ...schedule});
+  const current = {date, day, minute, mode, ...schedule};
+  await notifyManagers(db, date, minute, dueEvents(current, 0), sentAt);
+  const events = dueEvents(current);
   if (!events.length) return;
 
   const profiles = await Promise.all(['teacherProfiles','employeeProfiles'].map(collection =>
@@ -83,13 +111,7 @@ async function dispatch(db, sentAt, tick) {
     const [owner] = owners;
     const id = createHash('sha256').update([date,event.kind,event.id].join('|')).digest('hex').slice(0,32);
     const title = event.kind === 'lesson' ? 'تذكير بالحصة' : 'تذكير بالمناوبة';
-    try {
-      await db.doc('staffInbox/' + owner + '/messages/schedule-reminder-' + id).create({
-        title, body: (event.details + ' · ' + event.range).slice(0,1000), sender:'system', sentAt
-      });
-    } catch (error) {
-      if (error.code !== 6 && error.code !== 'already-exists') throw error;
-    }
+    await createNotice(db, owner, id, title, event.details + ' · ' + event.range, sentAt);
   }));
 }
 

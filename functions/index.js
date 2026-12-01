@@ -51,7 +51,12 @@ async function deliver(event, uid) {
   }
   const scheduleReminder = uid && /^schedule-reminder-[a-f0-9]{32}$/.test(event.data.id) &&
     event.data.get('sender') === 'system';
-  const reminder = scheduleReminder ? (event.data.get('title') === 'تذكير بالمناوبة' ? 'duty' : 'lesson') : undefined;
+  const reminderTypes = new Map([
+    ['تذكير بالحصة', 'lesson'],
+    ['تذكير بالمناوبة', 'duty'],
+    ['بداية الحصص والمناوبات', 'manager-start']
+  ]);
+  const reminder = scheduleReminder ? reminderTypes.get(event.data.get('title')) : undefined;
   const payload = JSON.stringify({tag, target, reminder});
   const active = new Map();
   let batch = [];
