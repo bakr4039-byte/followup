@@ -8,45 +8,7 @@ const teacherSnoozeKey='followupTeacherInstallSnoozed';
 const ios=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 const mobile=ios||/android|mobile/i.test(navigator.userAgent);
 const isTeacher=user=>user?.email?.endsWith('@teachers.alsahafa-followup.invalid');
-const idleLimit=30*60_000;
-const idleKey='followup-session-activity';
-let lastActivity=Date.now(), lastStored=0, identity, signingOut=false;
 function activeUser(){return root.firebase?.apps?.length?root.firebase.auth().currentUser:null;}
-function activity(event){
-  if(!event.isTrusted)return;
-  lastActivity=Date.now();
-  const user=activeUser();
-  if(!user||user.isAnonymous||isTeacher(user)||lastActivity-lastStored<5000)return;
-  lastStored=lastActivity;
-  try{localStorage.setItem(idleKey,JSON.stringify({uid:user.uid,time:lastActivity}));}catch(error){}
-}
-for(const name of ['pointerdown','keydown','touchstart','wheel'])root.addEventListener(name,activity,{passive:true,capture:true});
-root.addEventListener('storage',event=>{
-  if(event.key!==idleKey||!event.newValue)return;
-  try{const item=JSON.parse(event.newValue);if(item.uid===activeUser()?.uid&&item.time<=Date.now())lastActivity=Math.max(lastActivity,item.time);}catch(error){}
-});
-async function checkIdle(){
-  const user=activeUser();
-  if(!user||user.isAnonymous||isTeacher(user)){identity=null;return;}
-  if(identity!==user.uid){
-    identity=user.uid;
-    try{
-      const item=JSON.parse(localStorage.getItem(idleKey));
-      if(item?.uid===identity&&Number.isFinite(item.time)&&item.time<=Date.now())lastActivity=item.time;
-      else localStorage.setItem(idleKey,JSON.stringify({uid:identity,time:lastActivity}));
-    }catch(error){}
-  }
-  if(signingOut||Date.now()-lastActivity<idleLimit)return;
-  signingOut=true;
-  try{
-    await root.firebase.auth().signOut();
-    try{localStorage.removeItem(idleKey);sessionStorage.setItem('followup-idle-logout','1');}catch(error){}
-    root.location.replace('login.html');
-  }catch(error){signingOut=false;}
-}
-root.setInterval(checkIdle,15000);
-document.addEventListener('visibilitychange',checkIdle);
-root.addEventListener('focus',checkIdle);
 const refreshInterval = 60_000;
 let nextRefresh = Date.now() + refreshInterval;
 let edited = false;
