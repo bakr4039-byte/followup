@@ -69,7 +69,93 @@ const reminderReceipts=new Map(),reminderStops=new Map();
 function clearReminderReceipts(){for(const stop of reminderStops.values())stop();reminderStops.clear();reminderReceipts.clear();root.ActionReminders?.set('documents',[])}
 function paintDocumentReminders(){root.ActionReminders?.set('documents',current?list.filter(d=>d.status==='open'&&d.targetKeys.includes(current.key)&&reminderReceipts.get(d.id)===false).map(d=>({key:'signature:'+current.key+':'+d.id,route:'#request-signature-'+d.id,label:(d.kind==='approval'?'موافقة وتوقيع':'اطلاع وإقرار')+' · '+d.title,open:()=>{main.hidden=false;showDetail(d.id);main.scrollIntoView({behavior:'smooth',block:'start'});}})):[])}
 function syncReminderReceipts(){if(!current)return;const key=current.key;const pending=list.filter(d=>d.status==='open'&&d.targetKeys.includes(key));const ids=new Set(pending.map(d=>d.id));for(const [id,stop] of reminderStops)if(!ids.has(id)){stop();reminderStops.delete(id);reminderReceipts.delete(id)}for(const d of pending){if(reminderStops.has(d.id))continue;reminderStops.set(d.id,fs().doc('signDocuments/'+d.id+'/receipts/'+key).onSnapshot(s=>{if(current?.key!==key)return;reminderReceipts.set(d.id,!!s.data()?.image);paintDocumentReminders()},()=>{reminderReceipts.delete(d.id);paintDocumentReminders()}))}paintDocumentReminders()}
-function reset(){clearReminderReceipts();setFormMode(null);$('sigForm').reset();if(stop)stop();stop=null;closeDetail();list=[];current=null;readFiles.clear();main.hidden=true;if(nav)nav.hidden=true}
+const archiveNav=teacherPage?document.createElement('button'):null;
+const archivePanel=teacherPage?document.createElement('section'):null;
+if(archiveNav&&archivePanel){
+ archiveNav.type='button';
+ archiveNav.className='btn';
+ archiveNav.textContent='أرشيفي';
+ archiveNav.hidden=true;
+ archiveNav.setAttribute('aria-controls','myPersonnelArchive');
+ archiveNav.setAttribute('aria-expanded','false');
+ archivePanel.id='myPersonnelArchive';
+ archivePanel.className='sig-card';
+ archivePanel.hidden=true;
+ const account=$('account');
+ (account?.querySelector('.welcome .actions')||account)?.append(archiveNav);
+ account?.prepend(archivePanel);
+ archiveNav.onclick=()=>{
+  if(!current?.profile)return;
+  if(!archivePanel.hidden){closeMyArchive();return;}
+  showMyArchive(current);
+ };
+}
+function closeMyArchive(){
+ if(!archivePanel)return;
+ archivePanel.hidden=true;
+ archivePanel.replaceChildren();
+ archiveNav.setAttribute('aria-expanded','false');
+}
+async function showMyArchive(session){
+ const box=document.createElement('div');
+ box.innerHTML='<div class="sig-head"><h2>أرشيفي</h2><button type="button" data-close>إغلاق</button></div><p role="status">جارٍ تحميل سجلاتك…</p><div data-records></div>';
+ box.querySelector('[data-close]').onclick=()=>{closeMyArchive();archiveNav.focus();};
+ archivePanel.replaceChildren(box);
+ archivePanel.hidden=false;
+ archiveNav.setAttribute('aria-expanded','true');
+ archivePanel.scrollIntoView({behavior:'smooth',block:'start'});
+ const db=fs(), A=root.ACC, ownName=root.EmployeePortal?session.profile.name:session.profile.scheduleName;
+ const dateOf=value=>typeof value==='string'?value:stamp(value);
+ const results=await Promise.allSettled([
+  (async()=>{
+   const q=await db.collection('signDocuments').where('targetKeys','array-contains',session.key).get();
+   const docs=q.docs.map(x=>({id:x.id,...x.data()})).filter(d=>['open','archived'].includes(d.status)&&d.targetKeys.includes(session.key));
+   const rows=[];
+   for(let i=0;i<docs.length;i+=8){
+    if(current!==session||!box.isConnected)return [];
+    rows.push(...await Promise.all(docs.slice(i,i+8).map(async d=>{
+     let status=d.status==='archived'?'مؤرشف':'تعذّر التحقق من التوقيع';
+     if(d.status==='open')try{
+      const saved=(await db.doc('signDocuments/'+d.id+'/receipts/'+session.key).get()).data();
+      status=saved?.image?'تم التوقيع':saved?'مطلوب إعادة التوقيع':'بانتظار التوقيع';
+     }catch(error){console.warn('Could not load personal signature status',error);}
+     return {kind:'تعميم',title:d.title,date:d.createdAt,status};
+    })));
+   }
+   return rows;
+  })(),
+  (async()=>{
+   const ids=[session.uid];
+   const link=(await db.doc('accountLinks/'+session.uid).get()).data();
+   if(link?.active===true&&link.canonicalUid!==session.uid&&/^[A-Za-z0-9_-]{1,128}$/.test(link.canonicalUid||''))ids.push(link.canonicalUid);
+   const col=db.collection('assignments');
+   const q=await (ids.length===1?col.where('targetUids','array-contains',ids[0]):col.where('targetUids','array-contains-any',ids)).get();
+   return q.docs.map(x=>x.data()).filter(d=>ids.includes(d.ownerUid)&&['open','archived'].includes(d.status)).map(d=>({
+    kind:'تكليف',title:d.title,date:d.createdAt,
+    status:d.status==='archived'?'مؤرشف':(d.signedUids||(d.order||[]).slice(0,d.signedCount||0)).includes(d.ownerUid)?'تم التوقيع':'بانتظار التوقيع'
+   }));
+  })(),
+  (async()=>{
+   if(!A||!ownName)throw Error('Accountability profile unavailable');
+   const q=await db.collection(A.COL).where('teacher','==',ownName).get();
+   return q.docs.map(x=>x.data()).filter(d=>d.teacher===ownName&&d.status!=='deleted'&&!(d.status===A.MANAGER_PENDING&&!d.reply&&!d.archivedAt)).map(d=>{
+    const kind=A.isAbsence(d)?'مساءلة غياب':'مساءلة إدارية';
+    const status=d.archivedAt?'مؤرشفة':A.statusFor(d)==='decided'?'صدر القرار':d.reply?'وردت الإفادة':'بانتظار الإفادة';
+    return {kind,title:A.subjectText(d).join('، ')||kind,date:d.date||d.createdAt,status};
+   });
+  })()
+ ]);
+ if(current!==session||!box.isConnected)return;
+ const time=v=>typeof v==='string'?Date.parse(v)||0:(v?.seconds||0)*1000;
+ const rows=results.flatMap(r=>r.status==='fulfilled'?r.value:[]).sort((a,b)=>time(b.date)-time(a.date));
+ const failed=results.flatMap((r,i)=>r.status==='rejected'?[['التعاميم','التكليفات','المساءلات'][i]]:[]);
+ box.querySelector('[role=status]').textContent=failed.length?'تعذّر تحميل '+failed.join('، ')+'. أعد فتح الأرشيف للمحاولة.':rows.length?'':'لا توجد سجلات في أرشيفك.';
+ if(!rows.length)return;
+ const records=box.querySelector('[data-records]');
+ records.style.overflowX='auto';
+ records.innerHTML=`<table><thead><tr><th>النوع</th><th>السجل</th><th>التاريخ</th><th>الحالة</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.kind)}</td><td>${esc(r.title)}</td><td>${esc(dateOf(r.date))}</td><td>${esc(r.status)}</td></tr>`).join('')}</tbody></table>`;
+}
+function reset(){closeMyArchive();if(archiveNav)archiveNav.hidden=true;clearReminderReceipts();setFormMode(null);$('sigForm').reset();if(stop)stop();stop=null;closeDetail();list=[];current=null;readFiles.clear();main.hidden=true;if(nav)nav.hidden=true}
 function open(){main.hidden=false;if(current?.admin)refreshPeople();paint();}
 function refreshPeople(){if(!F)return;const checked=new Set([...document.querySelectorAll('#sigRecipients input:checked')].map(x=>x.value));people=recipients(F.S.map(s=>s.teacher),F.state,root.DepartmentPersonnel?.admins||[]);$('sigRecipients').innerHTML=people.map(p=>{const content=`<span class="sig-recipient-content"><span class="sig-recipient-name">${esc(p.name)}</span><span class="sig-recipient-title">${esc(p.title)}</span>${p.unlinked?'<span class="sig-recipient-state">غير مرتبط بحساب دخول</span>':''}</span>`;return p.unlinked?`<div class="sig-recipient-unlinked">${content}</div>`:`<label><input type="checkbox" value="${esc(p.key)}" aria-label="اختيار ${esc(p.name)}" ${checked.has(p.key)?'checked':''}>${content}</label>`}).join('')}
 
@@ -402,6 +488,6 @@ async function archive(d,receipts){if(busy)return;if(d.targetKeys.some(k=>!recei
  }))throw Error('تغير أحد التوقيعات أثناء تجهيز الأرشيف؛ أعد المحاولة.');
  tx.update(ref,{status:'archived',archivedAt:firebase.firestore.FieldValue.serverTimestamp(),archivedBy:current.uid,finalHash:await hash(bytes),finalChunkCount:Math.ceil(bytes.length/CHUNK),finalSize:bytes.length})});filter='archived';paint();toast('تمت الأرشفة وحفظ النسخة النهائية');showDetail(d.id);
  }catch(err){toast(message(err));if(b)b.disabled=false}finally{busy=false}}
-async function start(user,role){reset();if(!user)return;try{let key,admin=false;if(teacherPage){const snap=await fs().doc((root.EmployeePortal?'employeeProfiles/':'teacherProfiles/')+user.uid).get();if(!snap.exists||snap.data().active!==true)return;key=root.EmployeePortal?'e:'+snap.data().name:'t:'+snap.data().scheduleName}else{if(role==null)return;if(role===8){if(standalone)main.hidden=false;toast('طلبات التوقيع غير متاحة لحساب عرض التقارير. ادخل بحساب المنسوب الموجّه إليه الطلب.');return;}key='s:'+role;admin=role===-1}if(authObj().currentUser?.uid!==user.uid)return;current={uid:user.uid,actorUid:user.actorUid||user.uid,managerAccess:!!user.managerAccess,key,admin};if(nav)nav.hidden=false;$('sigNew').hidden=!admin;$('sigCircularNew').hidden=!admin;if(teacherPage||standalone)main.hidden=false;if(admin)refreshPeople();const col=fs().collection('signDocuments');const query=admin?col:col.where('targetKeys','array-contains',key);stop=query.onSnapshot(s=>{list=s.docs.map(x=>({id:x.id,...x.data()})).filter(d=>d.status!=='uploading').sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));paint();if(selectedId)showDetail(selectedId)},err=>toast(message(err)))}catch(err){toast(message(err))}}
+async function start(user,role){reset();if(!user)return;try{let key,admin=false,profile=null;if(teacherPage){const snap=await fs().doc((root.EmployeePortal?'employeeProfiles/':'teacherProfiles/')+user.uid).get();if(!snap.exists||snap.data().active!==true||(!user.managerAccess&&snap.data().loginDisabled===true))return;profile=snap.data();key=root.EmployeePortal?'e:'+profile.name:'t:'+profile.scheduleName}else{if(role==null)return;if(role===8){if(standalone)main.hidden=false;toast('طلبات التوقيع غير متاحة لحساب عرض التقارير. ادخل بحساب المنسوب الموجّه إليه الطلب.');return;}key='s:'+role;admin=role===-1}if(authObj().currentUser?.uid!==user.uid)return;current={uid:user.uid,actorUid:user.actorUid||user.uid,managerAccess:!!user.managerAccess,key,admin,profile};if(archiveNav)archiveNav.hidden=false;if(nav)nav.hidden=false;$('sigNew').hidden=!admin;$('sigCircularNew').hidden=!admin;if(teacherPage||standalone)main.hidden=false;if(admin)refreshPeople();const col=fs().collection('signDocuments');const query=admin?col:col.where('targetKeys','array-contains',key);stop=query.onSnapshot(s=>{list=s.docs.map(x=>({id:x.id,...x.data()})).filter(d=>d.status!=='uploading').sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));paint();if(selectedId)showDetail(selectedId)},err=>toast(message(err)))}catch(err){toast(message(err))}}
 if(teacherPage){authObj().onAuthStateChanged(user=>start(user))}else{let marker='',rosterMarker='';setInterval(()=>{if(!firebase.apps.length)return;const u=authObj().currentUser,role=F.state.role;const roster=JSON.stringify([F.state.names,F.state.mnames,F.state.employeeDirectory]);if(roster!==rosterMarker){rosterMarker=roster;if(current?.admin&&!$('sigForm').hidden)refreshPeople()}const next=(u?.uid||'')+'|'+String(role);if(next===marker)return;marker=next;start(u,role)},700)}
 })(window);
