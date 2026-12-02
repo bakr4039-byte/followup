@@ -2,6 +2,12 @@
 (function(root){'use strict';
 if (!root.document) return;
 const KEY='pwaHintDismissed';
+const teacherPage=/\/teacher\.html$/.test(root.location.pathname);
+const teacherInstallKey='followupTeacherAppInstalled';
+const teacherSnoozeKey='followupTeacherInstallSnoozed';
+const ios=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const mobile=ios||/android|mobile/i.test(navigator.userAgent);
+const isTeacher=user=>user?.email?.endsWith('@teachers.alsahafa-followup.invalid');
 const idleLimit=30*60_000;
 const idleKey='followup-session-activity';
 let lastActivity=Date.now(), lastStored=0, identity, signingOut=false;
@@ -10,7 +16,7 @@ function activity(event){
   if(!event.isTrusted)return;
   lastActivity=Date.now();
   const user=activeUser();
-  if(!user||user.isAnonymous||lastActivity-lastStored<5000)return;
+  if(!user||user.isAnonymous||isTeacher(user)||lastActivity-lastStored<5000)return;
   lastStored=lastActivity;
   try{localStorage.setItem(idleKey,JSON.stringify({uid:user.uid,time:lastActivity}));}catch(error){}
 }
@@ -21,7 +27,7 @@ root.addEventListener('storage',event=>{
 });
 async function checkIdle(){
   const user=activeUser();
-  if(!user||user.isAnonymous){identity=null;return;}
+  if(!user||user.isAnonymous||isTeacher(user)){identity=null;return;}
   if(identity!==user.uid){
     identity=user.uid;
     try{
@@ -58,7 +64,7 @@ document.addEventListener('change', event => {
 }, true);
 
 function refreshWhenIdle() {
-  if (Date.now() < nextRefresh || document.hidden || navigator.onLine === false ||
+  if ((teacherPage && isTeacher(activeUser())) || Date.now() < nextRefresh || document.hidden || navigator.onLine === false ||
       edited || canEdit(document.activeElement) || document.querySelector('dialog[open]')) return;
   nextRefresh = Date.now() + refreshInterval;
   root.location.reload();
@@ -90,10 +96,11 @@ root.addEventListener('load', () => {
   navigator.serviceWorker.register('sw.js', {scope: './', updateViaCache: 'none'}).catch(() => {});
 });
 const standalone=root.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
-if(standalone){document.documentElement.classList.add('is-app');return}
+if(standalone){document.documentElement.classList.add('is-app');try{localStorage.setItem(teacherInstallKey,'1')}catch(e){}return}
+if(teacherPage&&!mobile)return;
 let deferred=null;
-function dismissed(){try{return localStorage.getItem(KEY)==='1'}catch(e){return false}}
-function close(remember){const b=document.getElementById('pwaHint');if(b)b.remove();if(remember){try{localStorage.setItem(KEY,'1')}catch(e){}}}
+function dismissed(){try{return teacherPage?localStorage.getItem(teacherInstallKey)==='1'||sessionStorage.getItem(teacherSnoozeKey)==='1':localStorage.getItem(KEY)==='1'}catch(e){return false}}
+function close(remember){const b=document.getElementById('pwaHint');if(b)b.remove();if(remember){try{if(teacherPage)sessionStorage.setItem(teacherSnoozeKey,'1');else localStorage.setItem(KEY,'1')}catch(e){}}}
 function banner(text,label,action){
   if(dismissed()||document.getElementById('pwaHint')||!document.body)return;
   const b=document.createElement('div');b.id='pwaHint';b.className='pwa-hint';b.setAttribute('role','dialog');b.setAttribute('aria-label','تثبيت المنصة');
@@ -104,12 +111,11 @@ function banner(text,label,action){
   b.querySelector('.pwa-close').onclick=()=>close(true);
   const main=document.querySelector('main, .wrap');
   if(main)main.prepend(b);else document.body.prepend(b);
-  setTimeout(()=>close(true),18000);
+  if(!teacherPage)setTimeout(()=>close(true),18000);
 }
 root.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e;
-  banner('ثبّت المنصة على جوالك لتفتحها من الشاشة الرئيسية مثل التطبيق.','تثبيت',async()=>{const p=deferred;deferred=null;close(true);if(p){p.prompt();try{await p.userChoice}catch(err){}}});
+  banner('ثبّت المنصة على جوالك لتفتحها من الشاشة الرئيسية مثل التطبيق.','تثبيت',async()=>{const p=deferred;deferred=null;close(true);if(p){try{await p.prompt();const choice=await p.userChoice;if(teacherPage&&choice.outcome==='accepted')localStorage.setItem(teacherInstallKey,'1')}catch(err){}}});
 });
-root.addEventListener('appinstalled',()=>close(true));
-const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
+root.addEventListener('appinstalled',()=>{try{localStorage.setItem(teacherInstallKey,'1')}catch(e){}close(true)});
 if(ios)root.addEventListener('load',()=>setTimeout(()=>banner('لتثبيت المنصة على الآيفون: اضغط زر المشاركة في Safari ثم «إضافة إلى الشاشة الرئيسية».'),2500));
 })(window);
