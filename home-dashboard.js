@@ -557,30 +557,52 @@ setInterval(schedule,60000);schedule();
         detail.append(table(['البيان','القيمة'],fields));
         const rows=onsite.filter(row=>names.has(row.teacher));
         const duty=(F.todayReadiness()?.duties?.assignments||[]).filter(item=>names.has(item.name));
-        const tasks=assignments.docs.map(doc=>doc.data()).filter(item=>item.targets?.[uid]||names.has(item.ownerName));
-        const reviews=accountability.docs.map(doc=>doc.data()).filter(item=>names.has(item.teacher)&&item.status!=='deleted');
-        const documents=signatures.docs.filter(doc=>Object.values(doc.data().targets||{}).some(item=>names.has(item.name)));
-        for(const [title,values] of [['الحصص في الجدول',rows.map(row=>row.label)],
-          ['مناوبات اليوم',duty.map(item=>item.label)],['التكليفات',tasks.map(item=>item.title)],
-          ['المساءلات',reviews.map(item=>[item.subject||item.kind||'مساءلة',item.date].filter(Boolean).join(' · '))]]){
+        const aliases=new Set([...names].filter(name=>accounts.filter(account=>account.name===name||account.scheduleName===name).length===1));
+        const archiveRows=[];
+        const dateOf=value=>typeof value==='string'?value:value?.toDate?.().toLocaleDateString('ar-SA')||'—';
+        for(const item of assignments.docs.map(doc=>doc.data())){
+          if(!['open','archived'].includes(item.status))continue;
+          const owned=item.ownerUid?item.ownerUid===uid:aliases.has(item.ownerScheduleName)||aliases.has(item.ownerName);
+          if(!owned)continue;
+          const signed=(item.signedUids||(item.order||[]).slice(0,item.signedCount||0)).includes(uid);
+          archiveRows.push(['تكليف',item.title,dateOf(item.createdAt),item.status==='archived'?'مؤرشف':signed?'تم التوقيع':'بانتظار التوقيع']);
+        }
+        const A=root.ACC;
+        for(const item of accountability.docs.map(doc=>doc.data())){
+          if(item.status==='deleted'||!aliases.has(item.teacher))continue;
+          const type=A?.isAbsence(item)?'مساءلة غياب':'مساءلة إدارية';
+          const status=item.archivedAt?'مؤرشفة':item.status==='decided'?'صدر القرار':item.reply?'وردت الإفادة':A?.waitingManager(item)?'بانتظار إجراء المدير':'بانتظار الإفادة';
+          archiveRows.push([type,A?.subjectText(item).join('، ')||type,dateOf(item.date||item.createdAt),status]);
+        }
+        const documents=signatures.docs.flatMap(doc=>{
+          const d=doc.data();
+          if(!['open','archived'].includes(d.status))return [];
+          const keys=Object.entries(d.targets||{}).filter(([key,target])=>{
+            if(key.startsWith('t:'))return !!person.scheduleName&&aliases.has(person.scheduleName)&&key==='t:'+person.scheduleName;
+            if(key.startsWith('e:'))return aliases.has(person.name)&&key==='e:'+person.name;
+            return key.startsWith('s:')&&aliases.has(target.name);
+          }).map(([key])=>key);
+          return keys.length?[{doc,d,keys}]:[];
+        });
+        for(const [title,values] of [['الحصص في الجدول',rows.map(row=>row.label)],['مناوبات اليوم',duty.map(item=>item.label)]]){
           detail.append(node('h3',title),node('p',values.join('، ')||'لا توجد سجلات مطابقة.'));
         }
         const history=node('section');
-        history.append(node('h3','توقيعات الاطلاع'),node('p','جارٍ قراءة حالات التوقيع…'));
+        history.append(node('h3','أرشيف المنسوب'),node('p','جارٍ قراءة حالات التوقيع…'));
         detail.append(history);
-        const signed=[];
         for(let offset=0;offset<documents.length;offset+=8){
           if(!ui.current()||select.value!==uid)return;
-          signed.push(...await Promise.all(documents.slice(offset,offset+8).map(async doc=>{
-            const keys=Object.entries(doc.data().targets||{}).filter(([,target])=>names.has(target.name)).map(([key])=>key);
-            try{
+          archiveRows.push(...await Promise.all(documents.slice(offset,offset+8).map(async ({doc,d,keys})=>{
+            let status=d.status==='archived'?'مؤرشف':'تعذّر التحقق';
+            if(d.status==='open')try{
               const receipts=await Promise.all(keys.map(key=>doc.ref.collection('receipts').doc(key).get({source:'server'})));
-              return [doc.data().title,receipts.some(receipt=>receipt.exists)?'تم تسجيل التوقيع':'بانتظار التوقيع'];
-            }catch(error){return [doc.data().title,'تعذّر التحقق'];}
+              status=receipts.some(receipt=>receipt.data()?.image)?'تم التوقيع':receipts.some(receipt=>receipt.exists)?'مطلوب إعادة التوقيع':'بانتظار التوقيع';
+            }catch(error){console.warn('Unable to verify circular receipt',error);}
+            return ['تعميم',d.title,dateOf(d.createdAt),status];
           })));
         }
-        if(ui.current()&&select.value===uid)history.replaceChildren(node('h3','توقيعات الاطلاع'),
-          signed.length?table(['المستند','الحالة'],signed):node('p','لا توجد مستندات مطابقة.'));
+        if(ui.current()&&select.value===uid)history.replaceChildren(node('h3','أرشيف المنسوب'),
+          archiveRows.length?table(['النوع','السجل','التاريخ','الحالة'],archiveRows):node('p','لا توجد سجلات لهذا المنسوب.'));
       };
     }catch(error){if(ui.current())ui.status.textContent='تعذّر تحميل بيانات المنسوبين.';}
   }
