@@ -1,5 +1,5 @@
 /* Cache same-origin, versioned static assets. School data always comes from Firebase. */
-const CACHE='sahafa-shell-v4';
+const CACHE='sahafa-shell-v5';
 const SHELL=['./offline.html','./design-system.css','./ui-polish.css','./assets/sahafa-school-logo.jpeg','./assets/icon-192.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting()));
