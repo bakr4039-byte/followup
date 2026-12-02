@@ -383,6 +383,10 @@ service cloud.firestore {
     match /receipts/{signerKey} {
       function parent() { return get(/databases/$(database)/documents/signDocuments/$(documentId)).data; }
       allow read: if signatureReader(parent());
+      function validSignatureImage(data) {
+        return data.image is string && data.image.size() <= 780000 &&
+          data.image.matches('data:image/png;base64,[A-Za-z0-9+/]+={0,2}');
+      }
       function newAcknowledgement() {
         let before = parent();
         let receipt = request.resource.data;
@@ -390,13 +394,19 @@ service cloud.firestore {
         return (scoped ? admin() && coordinatorTarget(coordinatorUid()) && signerKey == coordinatorSignatureKey() && receipt.signedBy == coordinatorUid() && receipt.actorUid == request.auth.uid
           : signatureActor() && signerKey == signatureKey() && receipt.signedBy == request.auth.uid && !receipt.keys().hasAny(['actorUid','managerAccess'])) &&
           signerKey in before.targetKeys && before.status == 'open' &&
-          receipt.keys().hasOnly(['name','title','statement','fileHash','signedBy','signedAt','actorUid','managerAccess']) &&
+          receipt.keys().hasOnly(['name','title','statement','fileHash','signedBy','signedAt','actorUid','managerAccess','image']) && validSignatureImage(receipt) &&
           receipt.name == before.targets[signerKey].name && receipt.title == before.targets[signerKey].title &&
           receipt.statement == signatureStatement(before.kind) && receipt.fileHash == before.fileHash && receipt.signedAt == request.time &&
           getAfter(/databases/$(database)/documents/signDocuments/$(documentId)).data.signedCount == before.signedCount + 1;
       }
       allow create: if newAcknowledgement();
-      allow update, delete: if false;
+      allow update: if parent().status == 'open' && signerKey in parent().targetKeys &&
+        (signatureActor() && signerKey == signatureKey() && resource.data.signedBy == request.auth.uid ||
+         admin() && coordinatorTarget(coordinatorUid()) && signerKey == coordinatorSignatureKey() &&
+           resource.data.signedBy == coordinatorUid() && resource.data.get('actorUid','') == request.auth.uid) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['image','resignedAt']) &&
+        request.resource.data.resignedAt == request.time && validSignatureImage(request.resource.data);
+      allow delete: if false;
     }
     match /parts/{partId} {
       function parent() { return get(/databases/$(database)/documents/signDocuments/$(documentId)).data; }
