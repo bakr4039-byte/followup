@@ -31,7 +31,7 @@ const standalone=!teacherPage&&new URLSearchParams(location.search).get('view')=
 const toast=t=>{const n=document.getElementById('sigMessage');if(n)n.textContent=t};
 let current=null,stop=null,list=[],people=[],filter='open',search='',personName='',busy=false,selectedId=null,detailStop=null,detailGeneration=0,readFiles=new Set();
 const css=document.createElement('style');css.textContent=`
-.sig-page>:not(#gate):not(#sigMain):not(.sig-modal):not(#sigPdfHost):not(.html2canvas-container):not(script):not(style){display:none!important}
+.sig-page>:not(#gate):not(#sigMain):not(.sig-modal):not(#sigDrawDialog):not(#sigPdfHost):not(.html2canvas-container):not(script):not(style){display:none!important}
 #sigMain{background:var(--surface,#fff);padding:24px;border:1px solid var(--line,#ccd);border-radius:18px;margin:18px 0;direction:rtl;color:var(--ink,#18344b)}.sig-page #sigMain{position:fixed;inset:0;margin:0;border:0;border-radius:0;overflow:auto;z-index:30;padding:24px max(16px,4vw)}
 .sig-head,.sig-actions,.sig-filters{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.sig-head{justify-content:space-between}.sig-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:14px 0}.sig-card{padding:16px;border:1px solid var(--line,#ccd);border-radius:14px;background:var(--surface,#fff)}.sig-card h3{margin:0 0 10px}.sig-card small{display:block;color:var(--muted,#567)}
 #sigMain input:not([type=checkbox]),#sigMain select{border:1px solid var(--line,#ccd);border-radius:9px;padding:10px;font:inherit;background:var(--surface,#fff);color:inherit;max-width:100%}#sigMain label{display:grid;gap:6px}#sigRecipients{max-height:300px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px;padding:12px}#sigRecipients label{display:flex;align-items:start;border:1px solid var(--line,#ccd);padding:9px;border-radius:9px}.sig-recipient-name{display:block;font-weight:600;line-height:1.7}.sig-recipient-title{display:block;margin-top:4px;color:var(--muted,#567);font-size:12px;line-height:1.7}.sig-recipient-content{min-width:0;flex:1}.sig-recipient-unlinked{display:flex;align-items:start;gap:8px;border:1px solid var(--line,#ccd);border-radius:9px;padding:9px;background:var(--surface-2,#f4f6f8)}.sig-recipient-state{display:inline-block;margin-top:6px;border-radius:6px;padding:3px 7px;background:#fff3cd;color:#795500;font-size:11px}#sigRecipients input[type=checkbox]{flex:0 0 auto;margin-top:7px;accent-color:#2563eb}
@@ -68,7 +68,7 @@ function closeDetail(){detailGeneration++;if(detailStop)detailStop();detailStop=
 const reminderReceipts=new Map(),reminderStops=new Map();
 function clearReminderReceipts(){for(const stop of reminderStops.values())stop();reminderStops.clear();reminderReceipts.clear();root.ActionReminders?.set('documents',[])}
 function paintDocumentReminders(){root.ActionReminders?.set('documents',current?list.filter(d=>d.status==='open'&&d.targetKeys.includes(current.key)&&reminderReceipts.get(d.id)===false).map(d=>({key:'signature:'+current.key+':'+d.id,route:'#request-signature-'+d.id,label:(d.kind==='approval'?'موافقة وتوقيع':'اطلاع وإقرار')+' · '+d.title,open:()=>{main.hidden=false;showDetail(d.id);main.scrollIntoView({behavior:'smooth',block:'start'});}})):[])}
-function syncReminderReceipts(){if(!current)return;const key=current.key;const pending=list.filter(d=>d.status==='open'&&d.targetKeys.includes(key));const ids=new Set(pending.map(d=>d.id));for(const [id,stop] of reminderStops)if(!ids.has(id)){stop();reminderStops.delete(id);reminderReceipts.delete(id)}for(const d of pending){if(reminderStops.has(d.id))continue;reminderStops.set(d.id,fs().doc('signDocuments/'+d.id+'/receipts/'+key).onSnapshot(s=>{if(current?.key!==key)return;reminderReceipts.set(d.id,s.exists);paintDocumentReminders()},()=>{reminderReceipts.delete(d.id);paintDocumentReminders()}))}paintDocumentReminders()}
+function syncReminderReceipts(){if(!current)return;const key=current.key;const pending=list.filter(d=>d.status==='open'&&d.targetKeys.includes(key));const ids=new Set(pending.map(d=>d.id));for(const [id,stop] of reminderStops)if(!ids.has(id)){stop();reminderStops.delete(id);reminderReceipts.delete(id)}for(const d of pending){if(reminderStops.has(d.id))continue;reminderStops.set(d.id,fs().doc('signDocuments/'+d.id+'/receipts/'+key).onSnapshot(s=>{if(current?.key!==key)return;reminderReceipts.set(d.id,!!s.data()?.image);paintDocumentReminders()},()=>{reminderReceipts.delete(d.id);paintDocumentReminders()}))}paintDocumentReminders()}
 function reset(){clearReminderReceipts();setFormMode(null);$('sigForm').reset();if(stop)stop();stop=null;closeDetail();list=[];current=null;readFiles.clear();main.hidden=true;if(nav)nav.hidden=true}
 function open(){main.hidden=false;if(current?.admin)refreshPeople();paint();}
 function refreshPeople(){if(!F)return;const checked=new Set([...document.querySelectorAll('#sigRecipients input:checked')].map(x=>x.value));people=recipients(F.S.map(s=>s.teacher),F.state,root.DepartmentPersonnel?.admins||[]);$('sigRecipients').innerHTML=people.map(p=>{const content=`<span class="sig-recipient-content"><span class="sig-recipient-name">${esc(p.name)}</span><span class="sig-recipient-title">${esc(p.title)}</span>${p.unlinked?'<span class="sig-recipient-state">غير مرتبط بحساب دخول</span>':''}</span>`;return p.unlinked?`<div class="sig-recipient-unlinked">${content}</div>`:`<label><input type="checkbox" value="${esc(p.key)}" aria-label="اختيار ${esc(p.name)}" ${checked.has(p.key)?'checked':''}>${content}</label>`}).join('')}
@@ -123,7 +123,7 @@ function circularTable(entries){
  <thead><tr style="height:${rowHeight}px"><th style="${header}">م</th><th style="${header}">اسم الموظف</th><th style="${header}">التوقيع</th></tr></thead>
  <tbody>${group.map((entry,i)=>`<tr style="height:${rowHeight}px;background:${i%2?'#f6f8f7':'#fff'}"><td style="${cell};font-size:11px">${++index}</td>
  <td style="${cell};text-align:right;padding-right:7px;font-size:${entry.name.length>52?9:13}px">${esc(entry.name)}</td>
- <td style="${cell};font-size:10px;line-height:1.02">${entry.signedAt?`<strong style="color:#174637">أقرّ بالاطلاع</strong><br><span style="font-size:9px;font-weight:400">${esc(stamp(entry.signedAt))}</span>`:'<span style="font-weight:400;color:#56645d">بانتظار التوقيع</span>'}</td></tr>`).join('')}</tbody>
+ <td style="${cell};font-size:10px;line-height:1.02">${entry.signedAt?`${signatureImage(entry,16)}<br><span style="font-size:8px;font-weight:400">${esc(stamp(entry.resignedAt||entry.signedAt))}</span>`:'<span style="font-weight:400;color:#56645d">بانتظار التوقيع</span>'}</td></tr>`).join('')}</tbody>
  </table>`).join('')}</div>`;
 }
 async function captureCircular(host,markup){
@@ -247,14 +247,111 @@ async function viewer(d,final=false,draft=null){const previousFocus=document.act
  if(!root.pdfjsLib)throw Error(draft?'تعذر تحميل عارض المعاينة؛ حدّث الصفحة':'يمكنك تحميل الملف لقراءته؛ تعذر تحميل العارض');pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';const pdf=await pdfjsLib.getDocument({data:bytes}).promise;let page=1;const renderNext=async()=>{const end=Math.min(page+9,pdf.numPages);for(;page<=end;page++){if(closed)return;const p=await pdf.getPage(page),viewport=p.getViewport({scale:1.3}),canvas=document.createElement('canvas');const outputScale=Math.min(2,Math.max(1.5,root.devicePixelRatio||1),Math.sqrt(4000000/(viewport.width*viewport.height)));canvas.width=Math.ceil(viewport.width*outputScale);canvas.height=Math.ceil(viewport.height*outputScale);canvas.style.width=viewport.width+'px';overlay.querySelector('.sig-pages').appendChild(canvas);await p.render({canvasContext:canvas.getContext('2d'),viewport,transform:[outputScale,0,0,outputScale,0,0]}).promise}overlay.querySelector('[data-status]').textContent=`${pdf.numPages} صفحة`;if(page>pdf.numPages){if(!draft){readFiles.add(d.id);if(selectedId===d.id)updateSignButton(d)}}else{const more=document.createElement('button');more.textContent='عرض الصفحات التالية';overlay.querySelector('.sig-pages').appendChild(more);more.onclick=async()=>{more.remove();try{await renderNext()}catch(err){overlay.querySelector('[data-status]').textContent=message(err)}}}};await renderNext();
  }catch(err){overlay.querySelector('[data-status]').textContent=message(err)}
 }
-function updateSignButton(d){const b=$('sigAcknowledge');if(b)b.disabled=!readFiles.has(d.id)}
+function updateSignButton(d){const b=$('sigAcknowledge');if(b)b.disabled=busy||!readFiles.has(d.id)}
 async function showDetail(id){closeDetail();selectedId=id;const generation=detailGeneration;const ref=fs().collection('signDocuments').doc(id);detailStop=ref.collection('receipts').onSnapshot(s=>{if(selectedId!==id||detailGeneration!==generation)return;const d=list.find(x=>x.id===id);if(!d)return;const receipts=Object.fromEntries(s.docs.map(x=>[x.id,x.data()]));const mine=receipts[current.key];
- $('sigDetail').innerHTML=`<article class="sig-card"><div class="sig-head"><h3>${esc(d.title)}</h3><button id="sigDetailClose">إغلاق التفاصيل</button></div><p>نوع الإقرار: <b>${esc(STATEMENTS[d.kind])}</b></p><p class="sig-note">بصمة الملف: <span dir="ltr">${esc(d.fileHash)}</span></p><div class="sig-actions"><button id="sigOriginal">عرض الملف الأصلي</button>${d.status==='archived'?'<button id="sigFinal">عرض وتحميل النسخة النهائية</button>':''}${current.admin&&d.status==='open'?`<button id="sigArchive" ${d.signedCount===d.targetKeys.length?'':'disabled'}>إغلاق وأرشفة النسخة النهائية</button>`:''}</div><div style="overflow:auto"><table><thead><tr><th>الاسم</th><th>الصفة</th><th>الحالة</th><th>تاريخ ووقت الإقرار</th></tr></thead><tbody>${d.targetKeys.map(k=>`<tr><td>${esc(d.targets[k].name)}</td><td>${esc(d.targets[k].title)}</td><td>${receipts[k]?esc(receipts[k].statement):'بانتظار الإقرار'}</td><td>${esc(stamp(receipts[k]?.signedAt))}</td></tr>`).join('')}</tbody></table></div>${d.targetKeys.includes(current.key)&&d.status==='open'&&!mine?`<p>افتح الملف واقرأ جميع صفحاته أولًا، ثم سجّل إقرارك بنفسك.</p><button id="sigAcknowledge" ${readFiles.has(id)?'':'disabled'}>${esc(STATEMENTS[d.kind])}</button>`:mine?'<p>تم تسجيل إقرارك. لا يمكن تعديله أو التوقيع نيابة عن شخص آخر.</p>':''}</article>`;
- $('sigDetailClose').onclick=closeDetail;$('sigOriginal').onclick=()=>viewer(d);if($('sigFinal'))$('sigFinal').onclick=()=>viewer(d,true);if($('sigArchive'))$('sigArchive').onclick=()=>archive(d,receipts);if($('sigAcknowledge'))$('sigAcknowledge').onclick=()=>acknowledge(d);$('sigDetail').scrollIntoView({behavior:'smooth',block:'start'});
+ $('sigDetail').innerHTML=`<article class="sig-card"><div class="sig-head"><h3>${esc(d.title)}</h3><button id="sigDetailClose">إغلاق التفاصيل</button></div><p>نوع الإقرار: <b>${esc(STATEMENTS[d.kind])}</b></p><p class="sig-note">بصمة الملف: <span dir="ltr">${esc(d.fileHash)}</span></p><div class="sig-actions"><button id="sigOriginal">عرض الملف الأصلي</button>${d.status==='archived'?'<button id="sigFinal">عرض وتحميل النسخة النهائية</button>':''}${current.admin&&d.status==='open'?`<button id="sigArchive" ${d.targetKeys.every(k=>receipts[k]?.image)?'':'disabled'}>إغلاق وأرشفة النسخة النهائية</button>`:''}</div><div style="overflow:auto"><table><thead><tr><th>الاسم</th><th>الصفة</th><th>الحالة</th><th>التوقيع</th><th>تاريخ ووقت الإقرار</th></tr></thead><tbody>${d.targetKeys.map(k=>`<tr><td>${esc(d.targets[k].name)}</td><td>${esc(d.targets[k].title)}</td><td>${receipts[k]?(d.status==='open'&&!receipts[k].image?'مطلوب إعادة التوقيع':esc(receipts[k].statement)):'بانتظار الإقرار'}</td><td>${signatureImage(receipts[k])}</td><td>${esc(stamp(receipts[k]?.resignedAt||receipts[k]?.signedAt))}</td></tr>`).join('')}</tbody></table></div>${d.targetKeys.includes(current.key)&&d.status==='open'?`<p>${mine&&!mine.image?'أُقرّ بالاطلاع سابقًا. يُرجى إضافة توقيعك لإكمال الطلب.':'افتح الملف واقرأ صفحاته قبل التوقيع.'}</p><button id="sigAcknowledge" ${readFiles.has(id)&&!busy?'':'disabled'}>${mine?'إعادة التوقيع':esc(STATEMENTS[d.kind])+' والتوقيع'}</button>`:''}</article>`;
+ $('sigDetailClose').onclick=closeDetail;$('sigOriginal').onclick=()=>viewer(d);if($('sigFinal'))$('sigFinal').onclick=()=>viewer(d,true);if($('sigArchive'))$('sigArchive').onclick=()=>archive(d,receipts);if($('sigAcknowledge'))$('sigAcknowledge').onclick=()=>acknowledge(d,!!mine);$('sigDetail').scrollIntoView({behavior:'smooth',block:'start'});
  },err=>toast(message(err)))}
-async function acknowledge(d){if(!readFiles.has(d.id)||busy)return;if(!await (typeof UIKit!=='undefined'?UIKit:{confirm:async m=>confirm(m)}).confirm(STATEMENTS[d.kind]+' — '+d.title+'؟\nسيسجل اسمك وتاريخ ووقت الإقرار ولا يمكن تعديله.'))return;busy=true;const b=$('sigAcknowledge');if(b)b.disabled=true;
- try{const ref=fs().collection('signDocuments').doc(d.id),receipt=ref.collection('receipts').doc(current.key);await fs().runTransaction(async tx=>{const [doc,existing]=await Promise.all([tx.get(ref),tx.get(receipt)]);const v=doc.data();if(existing.exists)throw Error('سبق تسجيل إقرارك');if(v.status!=='open'||v.fileHash!==d.fileHash)throw Error('تغيرت حالة الملف؛ افتحه مجددًا');const target=v.targets[current.key];if(!target)throw Error('لست ضمن المطلوب توقيعهم');tx.set(receipt,{name:target.name,title:target.title,statement:STATEMENTS[v.kind],fileHash:v.fileHash,signedBy:current.uid,...(current.managerAccess?{actorUid:current.actorUid,managerAccess:true}:{}),signedAt:firebase.firestore.FieldValue.serverTimestamp()});tx.update(ref,{signedCount:v.signedCount+1})});toast('تم تسجيل إقرارك بنجاح');
- }catch(err){toast(message(err));if(b)b.disabled=false}finally{busy=false}}
+function signatureImage(receipt,height=36){
+ const value=receipt?.image;
+ return typeof value==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(value)
+  ? '<img alt="التوقيع" src="'+value+'" style="max-width:100%;width:130px;height:'+height+'px;object-fit:contain;vertical-align:middle">'
+  : '';
+}
+function captureSignature(d,replacing){
+ return new Promise(resolve=>{
+  const dialog=document.createElement('dialog');
+  dialog.id='sigDrawDialog';
+  dialog.dir='rtl';
+  dialog.style.cssText='width:min(92vw,520px);max-width:calc(100vw - 24px);padding:16px';
+  dialog.innerHTML=`<form method="dialog"><h3>${replacing?'إعادة التوقيع':'إضافة التوقيع'}</h3>
+  <p>${esc(STATEMENTS[d.kind])} · ${esc(d.title)}</p>
+  <p>ارسم توقيعك أو ارفع صورته بصيغة PNG أو JPEG.</p>
+  <canvas width="560" height="180" aria-label="مساحة رسم التوقيع" style="width:100%;height:auto;background:#fff;border:1px solid #829489;touch-action:none"></canvas>
+  <div class="sig-actions"><button type="button" data-clear>مسح</button>
+  <label>رفع صورة توقيع <input type="file" accept="image/png,image/jpeg"></label></div>
+  <p role="status" data-error></p><div class="sig-actions"><button value="cancel">إلغاء</button>
+  <button value="save" class="btn primary" disabled>حفظ التوقيع والإقرار</button></div></form>`;
+  document.body.append(dialog);
+  const canvas=dialog.querySelector('canvas'), ctx=canvas.getContext('2d');
+  const save=dialog.querySelector('[value="save"]'), file=dialog.querySelector('input');
+  const error=dialog.querySelector('[data-error]');
+  let pointer=null, generation=0, result=null;
+  ctx.lineWidth=3.5;ctx.lineCap='round';ctx.strokeStyle='#142e49';ctx.fillStyle='#142e49';
+  const point=e=>{const box=canvas.getBoundingClientRect();return [(e.clientX-box.left)*canvas.width/box.width,(e.clientY-box.top)*canvas.height/box.height]};
+  let last;
+  canvas.onpointerdown=e=>{
+   if(pointer!==null||e.button!==0)return;
+   generation++;file.value='';error.textContent='';
+   pointer=e.pointerId;canvas.setPointerCapture(pointer);last=point(e);
+   ctx.beginPath();ctx.arc(...last,ctx.lineWidth/2,0,2*Math.PI);ctx.fill();save.disabled=false;
+  };
+  canvas.onpointermove=e=>{
+   if(pointer!==e.pointerId)return;
+   const next=point(e);ctx.beginPath();ctx.moveTo(...last);ctx.lineTo(...next);ctx.stroke();last=next;
+  };
+  canvas.onlostpointercapture=()=>{pointer=null};
+  dialog.querySelector('[data-clear]').onclick=()=>{
+   generation++;ctx.clearRect(0,0,canvas.width,canvas.height);file.value='';save.disabled=true;error.textContent='';
+  };
+  file.onchange=async()=>{
+   const selected=file.files[0];if(!selected)return;
+   const revision=++generation;
+   ctx.clearRect(0,0,canvas.width,canvas.height);save.disabled=true;error.textContent='';
+   let bitmap;
+   try{
+    if(!['image/png','image/jpeg'].includes(selected.type)||selected.size>5*1024*1024)throw Error('اختر صورة PNG أو JPEG بحجم لا يتجاوز 5 ميجابايت.');
+    bitmap=await createImageBitmap(selected);
+    if(revision!==generation)return;
+    const scale=Math.min(canvas.width/bitmap.width,canvas.height/bitmap.height,1);
+    const width=bitmap.width*scale,height=bitmap.height*scale;
+    ctx.drawImage(bitmap,(canvas.width-width)/2,(canvas.height-height)/2,width,height);save.disabled=false;
+   }catch(err){if(revision===generation)error.textContent=err.message||'تعذر قراءة صورة التوقيع.'}
+   finally{bitmap?.close()}
+  };
+  dialog.querySelector('form').onsubmit=e=>{
+   if(e.submitter!==save)return;
+   e.preventDefault();
+   if(save.disabled)return;
+   const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+   const ink=pixels.some((value,i)=>i%4===3&&value>32&&Math.min(pixels[i-3],pixels[i-2],pixels[i-1])<220);
+   if(!ink){error.textContent='أضف توقيعًا واضحًا أولًا.';return}
+   result=canvas.toDataURL('image/png');
+   dialog.close();
+  };
+  dialog.onclose=()=>{generation++;dialog.remove();resolve(result)};
+  dialog.showModal();
+ });
+}
+async function acknowledge(d,replacing){
+ if(!readFiles.has(d.id)||busy)return;
+ const signer=current;
+ busy=true;
+ const button=$('sigAcknowledge');
+ if(button)button.disabled=true;
+ try{
+  const image=await captureSignature(d,replacing);
+  if(!image||current!==signer)return;
+  const ref=fs().collection('signDocuments').doc(d.id), receipt=ref.collection('receipts').doc(signer.key);
+  await fs().runTransaction(async tx=>{
+   const [doc,existing]=await Promise.all([tx.get(ref),tx.get(receipt)]);
+   const v=doc.data();
+   if(current!==signer||v?.status!=='open'||v.fileHash!==d.fileHash)throw Error('تغيرت حالة الطلب أو حساب الدخول؛ افتح الملف مجددًا.');
+   const target=v.targets[signer.key];
+   if(!target)throw Error('لست ضمن المطلوب توقيعهم.');
+   const timestamp=firebase.firestore.FieldValue.serverTimestamp();
+   if(existing.exists){
+    tx.update(receipt,{image,resignedAt:timestamp});
+   }else{
+    tx.set(receipt,{name:target.name,title:target.title,statement:STATEMENTS[v.kind],fileHash:v.fileHash,signedBy:signer.uid,
+     ...(signer.managerAccess?{actorUid:signer.actorUid,managerAccess:true}:{}),signedAt:timestamp,image});
+    tx.update(ref,{signedCount:v.signedCount+1});
+   }
+  });
+  toast('تم حفظ التوقيع والإقرار.');
+ }catch(err){toast(message(err))}
+ finally{busy=false;if(selectedId===d.id)updateSignButton(d)}
+}
 function circularSignatureSheet(d,entries){
  const half=Math.ceil(entries.length/2);
  const groups=entries.length>18?[entries.slice(0,half),entries.slice(half)]:[entries];
@@ -262,7 +359,7 @@ function circularSignatureSheet(d,entries){
  <thead><tr style="background:#e7efeb"><th style="width:51%;padding:8px">اسم المنسوب</th><th style="padding:8px">التوقيع الإلكتروني</th></tr></thead>
  <tbody>${group.map(r=>`<tr style="height:43px">
  <td style="border:1px solid #c3d2cb;padding:3px 6px;overflow-wrap:anywhere;font-size:${r.name.length>55?11:13}px">${esc(r.name)}</td>
- <td style="border:1px solid #c3d2cb;padding:3px 6px"><strong>اطّلع وأقرّ بالاستلام</strong><br><small>${esc(stamp(r.signedAt))}</small></td>
+ <td style="border:1px solid #c3d2cb;padding:3px 6px">${signatureImage(r,26)}<br><small>${esc(stamp(r.resignedAt||r.signedAt))}</small></td>
  </tr>`).join('')}</tbody></table>`;
  return `<section lang="ar" dir="rtl" style="box-sizing:border-box;width:794px;height:1123px;padding:34px 38px;background:#fff;color:#142e29;font:15px/1.4 Tahoma,Arial">
  <h1 style="font-size:25px;margin:0 0 6px">توقيعات المنسوبين على بيان الاطلاع</h1>
@@ -290,9 +387,16 @@ async function certificate(d,receipts){const run=async()=>{await root.loadDocume
   await appendCircularSignatures(pdf,host,d,entries);
   return new Uint8Array(await pdf.save());
  }
- for(let n=0;n<entries.length;n+=8){host.innerHTML=`<section style="box-sizing:border-box;width:794px;height:1123px;padding:38px;background:white;color:#152f44;direction:rtl;font:16px Tahoma,Arial"><h1>سجل الإقرارات الإلكترونية</h1><h2>${esc(d.title)}</h2><p>${esc(STATEMENTS[d.kind])}</p><p>الملف الأصلي: ${esc(d.fileName)}</p><p style="font-size:11px;overflow-wrap:anywhere">رقم الطلب: ${esc(d.id)}<br>SHA-256: ${esc(d.fileHash)}</p><table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr><th>الاسم والصفة</th><th>الإقرار</th><th>تاريخ ووقت الإقرار</th></tr></thead><tbody>${entries.slice(n,n+8).map(r=>`<tr><td style="border:1px solid #abc;padding:10px">${esc(r.name)}<br><small>${esc(r.title)}</small></td><td style="border:1px solid #abc;padding:10px">${esc(r.statement)}</td><td style="border:1px solid #abc;padding:10px">${esc(stamp(r.signedAt))}</td></tr>`).join('')}</tbody></table><p>تُحفظ الإقرارات من حسابات أصحابها، والملف الأصلي محفوظ دون تغيير.</p><p>صفحة سجل الإقرارات ${Math.floor(n/8)+1}</p></section>`;const canvas=await html2canvas(host.firstElementChild,{scale:1.4,backgroundColor:'#fff',logging:false});const png=await pdf.embedPng(canvas.toDataURL('image/png'));const page=pdf.addPage([595.28,841.89]);page.drawImage(png,{x:0,y:0,width:595.28,height:841.89})}return new Uint8Array(await pdf.save())}finally{host.remove()}};const job=certificateQueue.then(run);certificateQueue=job.catch(()=>{});return job}
-async function archive(d,receipts){if(busy)return;if(d.targetKeys.some(k=>!receipts[k])){toast('لم تكتمل جميع الإقرارات');return}if(!await (typeof UIKit!=='undefined'?UIKit:{confirm:async m=>confirm(m)}).confirm('إغلاق الملف وأرشفة نسخة نهائية تشمل الملف الأصلي وسجل جميع الإقرارات؟'))return;busy=true;const b=$('sigArchive');if(b)b.disabled=true;
- try{toast('جارٍ إعداد النسخة النهائية…');const bytes=await certificate(d,receipts);if(bytes.length>20*1024*1024)throw Error('النسخة النهائية كبيرة جدًا');const ref=fs().collection('signDocuments').doc(d.id);await uploadParts(ref,bytes,'final');await fs().runTransaction(async tx=>{const snap=await tx.get(ref),v=snap.data();if(v.status!=='open'||v.fileHash!==d.fileHash||v.signedCount!==v.targetKeys.length)throw Error('تغيرت حالة الملف؛ أعد فتحه');tx.update(ref,{status:'archived',archivedAt:firebase.firestore.FieldValue.serverTimestamp(),archivedBy:current.uid,finalHash:await hash(bytes),finalChunkCount:Math.ceil(bytes.length/CHUNK),finalSize:bytes.length})});filter='archived';paint();toast('تمت الأرشفة وحفظ النسخة النهائية');showDetail(d.id);
+ for(let n=0;n<entries.length;n+=8){host.innerHTML=`<section style="box-sizing:border-box;width:794px;height:1123px;padding:38px;background:white;color:#152f44;direction:rtl;font:16px Tahoma,Arial"><h1>سجل الإقرارات الإلكترونية</h1><h2>${esc(d.title)}</h2><p>${esc(STATEMENTS[d.kind])}</p><p>الملف الأصلي: ${esc(d.fileName)}</p><p style="font-size:11px;overflow-wrap:anywhere">رقم الطلب: ${esc(d.id)}<br>SHA-256: ${esc(d.fileHash)}</p><table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr><th>الاسم والصفة</th><th>الإقرار</th><th>تاريخ ووقت الإقرار</th></tr></thead><tbody>${entries.slice(n,n+8).map(r=>`<tr><td style="border:1px solid #abc;padding:10px">${esc(r.name)}<br><small>${esc(r.title)}</small></td><td style="border:1px solid #abc;padding:10px">${esc(r.statement)}<br>${signatureImage(r,32)}</td><td> style="border:1px solid #abc;padding:10px">${esc(stamp(r.resignedAt||r.signedAt))}</td></tr>`).join('')}</tbody></table><p>تُحفظ الإقرارات من حسابات أصحابها، والملف الأصلي محفوظ دون تغيير.</p><p>صفحة سجل الإقرارات ${Math.floor(n/8)+1}</p></section>`;const canvas=await html2canvas(host.firstElementChild,{scale:1.4,backgroundColor:'#fff',logging:false});const png=await pdf.embedPng(canvas.toDataURL('image/png'));const page=pdf.addPage([595.28,841.89]);page.drawImage(png,{x:0,y:0,width:595.28,height:841.89})}return new Uint8Array(await pdf.save())}finally{host.remove()}};const job=certificateQueue.then(run);certificateQueue=job.catch(()=>{});return job}
+async function archive(d,receipts){if(busy)return;if(d.targetKeys.some(k=>!receipts[k]?.image)){toast('لم تكتمل جميع التوقيعات');return}if(!await (typeof UIKit!=='undefined'?UIKit:{confirm:async m=>confirm(m)}).confirm('إغلاق الملف وأرشفة نسخة نهائية تشمل الملف الأصلي وسجل جميع الإقرارات؟'))return;busy=true;const b=$('sigArchive');if(b)b.disabled=true;
+ try{toast('جارٍ إعداد النسخة النهائية…');const bytes=await certificate(d,receipts);if(bytes.length>20*1024*1024)throw Error('النسخة النهائية كبيرة جدًا');const ref=fs().collection('signDocuments').doc(d.id);await uploadParts(ref,bytes,'final');await fs().runTransaction(async tx=>{const snap=await tx.get(ref),v=snap.data();if(v.status!=='open'||v.fileHash!==d.fileHash||v.signedCount!==v.targetKeys.length)throw Error('تغيرت حالة الملف؛ أعد فتحه');
+ const latest=await Promise.all(v.targetKeys.map(k=>tx.get(ref.collection('receipts').doc(k))));
+ if(latest.some((snap,i)=>{
+  const saved=snap.data(), original=receipts[v.targetKeys[i]];
+  return !saved?.image||saved.image!==original?.image||
+   !(saved.resignedAt||saved.signedAt)?.isEqual(original.resignedAt||original.signedAt);
+ }))throw Error('تغير أحد التوقيعات أثناء تجهيز الأرشيف؛ أعد المحاولة.');
+ tx.update(ref,{status:'archived',archivedAt:firebase.firestore.FieldValue.serverTimestamp(),archivedBy:current.uid,finalHash:await hash(bytes),finalChunkCount:Math.ceil(bytes.length/CHUNK),finalSize:bytes.length})});filter='archived';paint();toast('تمت الأرشفة وحفظ النسخة النهائية');showDetail(d.id);
  }catch(err){toast(message(err));if(b)b.disabled=false}finally{busy=false}}
 async function start(user,role){reset();if(!user)return;try{let key,admin=false;if(teacherPage){const snap=await fs().doc((root.EmployeePortal?'employeeProfiles/':'teacherProfiles/')+user.uid).get();if(!snap.exists||snap.data().active!==true)return;key=root.EmployeePortal?'e:'+snap.data().name:'t:'+snap.data().scheduleName}else{if(role==null)return;if(role===8){if(standalone)main.hidden=false;toast('طلبات التوقيع غير متاحة لحساب عرض التقارير. ادخل بحساب المنسوب الموجّه إليه الطلب.');return;}key='s:'+role;admin=role===-1}if(authObj().currentUser?.uid!==user.uid)return;current={uid:user.uid,actorUid:user.actorUid||user.uid,managerAccess:!!user.managerAccess,key,admin};if(nav)nav.hidden=false;$('sigNew').hidden=!admin;$('sigCircularNew').hidden=!admin;if(teacherPage||standalone)main.hidden=false;if(admin)refreshPeople();const col=fs().collection('signDocuments');const query=admin?col:col.where('targetKeys','array-contains',key);stop=query.onSnapshot(s=>{list=s.docs.map(x=>({id:x.id,...x.data()})).filter(d=>d.status!=='uploading').sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));paint();if(selectedId)showDetail(selectedId)},err=>toast(message(err)))}catch(err){toast(message(err))}}
 if(teacherPage){authObj().onAuthStateChanged(user=>start(user))}else{let marker='',rosterMarker='';setInterval(()=>{if(!firebase.apps.length)return;const u=authObj().currentUser,role=F.state.role;const roster=JSON.stringify([F.state.names,F.state.mnames,F.state.employeeDirectory]);if(roster!==rosterMarker){rosterMarker=roster;if(current?.admin&&!$('sigForm').hidden)refreshPeople()}const next=(u?.uid||'')+'|'+String(role);if(next===marker)return;marker=next;start(u,role)},700)}
