@@ -104,102 +104,10 @@ document.querySelectorAll('[data-sigfilter]').forEach(b=>b.onclick=()=>{filter=b
 function paint(){syncReminderReceipts();$('sigClearPerson').hidden=!personName;$('sigClearPerson').textContent=personName?'ملفات '+personName+' · عرض الجميع':'';document.querySelectorAll('[data-sigfilter]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.sigfilter===filter)));const rows=list.filter(d=>(filter==='all'||(filter==='archived'?d.status==='archived':d.status==='open'))&&(!search||d.title.includes(search))&&(!personName||d.targetKeys.includes('t:'+personName)||Object.values(d.targets).some(p=>normal(p.name)===normal(personName))));
  $('sigList').innerHTML=rows.map(d=>`<article class="sig-card"><h3>${esc(d.title)}</h3><small>${esc(d.fileName)} · ${esc(stamp(d.createdAt))}</small><p>${esc(STATEMENTS[d.kind])}</p><p>${d.signedCount} من ${d.targetKeys.length} أقرّوا · ${d.status==='archived'?'مغلق ومؤرشف':'قيد التوقيع'}</p><button data-sigdetail="${esc(d.id)}">${current?.admin?'التفاصيل والمتابعة':'فتح الملف والإقرار'}</button></article>`).join('')||'<p class="sig-note">لا توجد ملفات مطابقة.</p>';
 }
-const personnelButton='[data-document-person]';
-const personnelDetail=$('tDetail');
-if(personnelDetail){
- const renameArchiveButton=()=>{
-  const button=personnelDetail.querySelector(personnelButton);
-  if(button&&button.textContent!=='أرشيف المنسوب')button.textContent='أرشيف المنسوب';
- };
- new MutationObserver(renameArchiveButton).observe(personnelDetail,{childList:true,subtree:true});
- renameArchiveButton();
-}
-document.addEventListener('click',e=>{
- const button=e.target.closest(personnelButton);
- if(button&&current?.admin)openPersonnelArchive(button);
-});
-async function openPersonnelArchive(button){
- const host=button.closest('#tDetail');
- if(!host)return;
- const name=button.dataset.documentPerson;
- const admin=current;
- const aliases=new Set([name,root.StaffSettings?.displayName?.(name)].filter(Boolean).map(normal));
- const matches=value=>aliases.has(normal(value));
- const old=host.querySelector('[data-personnel-archive]');
- if(old){old.remove();if(old.dataset.personnelArchive===name)return;}
- const panel=document.createElement('section');
- panel.className='sig-card';
- panel.dataset.personnelArchive=name;
- panel.innerHTML=`<h3>أرشيف المنسوب · ${esc(root.StaffSettings?.displayName?.(name)||name)}</h3><p role="status">جارٍ تحميل السجل…</p>`;
- host.append(panel);
- panel.scrollIntoView({behavior:'smooth',block:'nearest'});
- const database=fs(), A=root.ACC;
- const fetchRecords=async path=>(await database.collection(path).get()).docs.map(s=>({...s.data(),id:s.id}));
- const result=await Promise.allSettled([
-  (async()=>{
-   const docs=(await fetchRecords('signDocuments')).filter(d=>['open','archived'].includes(d.status));
-   return Promise.all(docs.flatMap(d=>{
-    const key=(d.targetKeys||[]).find(k=>matches(d.targets?.[k]?.name)||matches(k.replace(/^[te]:/,'')));
-    if(!key)return [];
-    return [async function(){
-     let status='تعذّر تحميل حالة التوقيع';
-     try{
-      const receipt=(await database.doc('signDocuments/'+d.id+'/receipts/'+key).get()).data();
-      status=d.status==='archived'?'مؤرشف':receipt?.image?'تم التوقيع':receipt?'مطلوب إعادة التوقيع':'بانتظار التوقيع';
-     }catch(error){console.warn('Unable to load personnel receipt',error);}
-     return {type:'تعميم',title:d.title,date:d.createdAt,status,open:()=>viewer(d,d.status==='archived')};
-    }()];
-   }));
-  })(),
-  (async()=>{
-   const docs=await fetchRecords('assignments');
-   return docs.flatMap(d=>{
-    if(!['open','archived'].includes(d.status))return [];
-    const order=d.order||[];
-    const uid=order.find(key=>matches(d.targets?.[key]?.name));
-    const owner=matches(d.ownerScheduleName)||matches(d.ownerName);
-    if(!uid&&!owner)return [];
-    const signed=(d.signedUids||order.slice(0,d.signedCount)).includes(uid||d.ownerUid);
-    const status=d.status==='archived'?'مؤرشف':signed?'تم التوقيع':'بانتظار التوقيع';
-    return [{type:'تكليف',title:d.title,date:d.createdAt,status,open:()=>viewer(d,d.status==='archived',null,'assignments')}];
-   });
-  })(),
-  (async()=>{
-   if(!A)throw Error('Accountability unavailable');
-   const docs=await fetchRecords(A.COL);
-   return docs.filter(d=>d.status!=='deleted'&&(matches(d.teacher)||matches(d.teacherFull))).map(d=>{
-    const type=A.isAbsence(d)?'مساءلة غياب':'مساءلة إدارية';
-    const status=d.archivedAt?'مؤرشفة':A.statusFor(d)==='decided'?'صدر القرار':d.reply?'وردت الإفادة':A.waitingManager(d)?'بانتظار إجراء المدير':'بانتظار الإفادة';
-    return {type,title:A.subjectText(d).join('، ')||type,date:d.date||d.createdAt,status,open:async()=>{
-     if(d.archivedAt){await A.viewPdf(d);return;}
-     const pdf=await A.pdfFile(d);
-     await viewer({title:type,fileName:pdf.name},false,null,'accountability',new Uint8Array(await pdf.arrayBuffer()));
-    }};
-   });
-  })()
- ]);
- if(!panel.isConnected||current!==admin||!current?.admin||F.state.role!==-1)return;
- const sortDate=value=>typeof value==='string'?Date.parse(value)||0:(value?.seconds||0)*1000;
- const records=result.flatMap(r=>r.status==='fulfilled'?r.value:[]).sort((a,b)=>sortDate(b.date)-sortDate(a.date));
- const unavailable=result.flatMap((r,i)=>r.status==='rejected'?[['التعاميم','التكليفات','المساءلات'][i]]:[]);
- panel.querySelector('[role=status]').textContent=unavailable.length?'تعذّر تحميل '+unavailable.join('، ')+'. افتح الأرشيف مجددًا لإعادة المحاولة.':records.length?'':'لا توجد سجلات لهذا المنسوب.';
- if(!records.length)return;
- const table=document.createElement('div');
- table.style.overflowX='auto';
- table.innerHTML=`<table><thead><tr><th>النوع</th><th>العنوان</th><th>التاريخ</th><th>الحالة</th><th>الملف</th></tr></thead><tbody>${records.map((r,i)=>`<tr><td>${esc(r.type)}</td><td>${esc(r.title)}</td><td>${esc(typeof r.date==='string'?r.date:stamp(r.date))}</td><td>${esc(r.status)}</td><td><button type="button" data-personnel-record="${i}">عرض الملف</button></td></tr>`).join('')}</tbody></table>`;
- panel.append(table);
- table.onclick=async e=>{
-  const item=e.target.closest('[data-personnel-record]');
-  if(!item||current!==admin||!current?.admin||F.state.role!==-1)return;
-  item.disabled=true;
-  try{await records[Number(item.dataset.personnelRecord)].open();}
-  catch(error){panel.querySelector('[role=status]').textContent=message(error);}
-  finally{item.disabled=false;}
- };
-}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-document-person]');if(!b)return;if(!current?.admin){toast('عرض ملفات المنسوب متاح للمدير');return}personName=b.dataset.documentPerson;filter='all';search='';$('sigSearch').value='';open();main.scrollIntoView({behavior:'smooth',block:'start'})});
 $('sigList').onclick=e=>{const b=e.target.closest('[data-sigdetail]');if(b)showDetail(b.dataset.sigdetail)};
 async function uploadParts(ref,bytes,prefix){for(let start=0,index=0;start<bytes.length;index++){const batch=fs().batch();for(let n=0;n<4&&start<bytes.length;n++,index++,start+=CHUNK){batch.set(ref.collection('parts').doc(prefix+'-'+index),{data:encode(bytes.subarray(start,start+CHUNK))})}index--;await batch.commit()}}
-async function readParts(d,final=false,collection='signDocuments'){const ref=fs().collection(collection).doc(d.id),count=final?d.finalChunkCount:d.chunkCount,size=final?d.finalSize:d.fileSize,prefix=final?'final':'original';if(!Number.isInteger(count)||count<1||count>80)throw Error('بيانات الملف غير صالحة');const bytes=new Uint8Array(size);let offset=0;for(let i=0;i<count;i++){const part=await ref.collection('parts').doc(prefix+'-'+i).get();if(!part.exists)throw Error('لم يكتمل رفع الملف');const chunk=decode(part.data().data);bytes.set(chunk,offset);offset+=chunk.length}if(offset!==size||await hash(bytes)!==(final?d.finalHash:d.fileHash))throw Error('تعذر التحقق من سلامة الملف');return bytes}
+async function readParts(d,final=false){const ref=fs().collection('signDocuments').doc(d.id),count=final?d.finalChunkCount:d.chunkCount,size=final?d.finalSize:d.fileSize,prefix=final?'final':'original';if(!Number.isInteger(count)||count<1||count>80)throw Error('بيانات الملف غير صالحة');const bytes=new Uint8Array(size);let offset=0;for(let i=0;i<count;i++){const part=await ref.collection('parts').doc(prefix+'-'+i).get();if(!part.exists)throw Error('لم يكتمل رفع الملف');const chunk=decode(part.data().data);bytes.set(chunk,offset);offset+=chunk.length}if(offset!==size||await hash(bytes)!==(final?d.finalHash:d.fileHash))throw Error('تعذر التحقق من سلامة الملف');return bytes}
 async function validatePDF(file){if(!file||file.size>MAX_FILE||file.size===0)throw Error('اختر ملف PDF صالحًا بحجم لا يتجاوز 10 ميجابايت');const bytes=new Uint8Array(await file.arrayBuffer());if(!new TextDecoder().decode(bytes.subarray(0,1024)).includes('%PDF-'))throw Error('الملف المختار ليس PDF');if(!root.PDFLib)throw Error('تعذر تحميل مكتبة PDF؛ حدّث الصفحة');const pdf=await PDFLib.PDFDocument.load(bytes);if(pdf.getPageCount()<1)throw Error('الملف لا يحتوي صفحات');return bytes}
 function circularTable(entries){
  const {tableWidth,rowHeight}=CIRCULAR_LAYOUT;
@@ -328,15 +236,15 @@ $('sigForm').onsubmit=async e=>{
  }catch(err){toast(message(err)+(ref?' تعذّر تأكيد إرسال الطلب. راجع قائمة الطلبات قبل إعادة الإرسال.':''))}
  finally{busy=false;$('sigSend').disabled=false}
 };
-async function viewer(d,final=false,draft=null,collection='signDocuments',providedBytes=null){const previousFocus=document.activeElement;const overlay=document.createElement('section');overlay.className='sig-modal';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label',d.title);overlay.innerHTML=`<header><strong>${esc(d.title)}</strong><span data-status>جارٍ تحميل الملف…</span><a data-open-pdf hidden target="_blank" rel="noopener noreferrer">فتح PDF في تبويب جديد</a><a data-download hidden>تحميل PDF</a><button data-close>إغلاق العرض</button></header>${draft?`<details class="sig-draft-recipients"><summary>المنسوبون المحددون (${draft.selected.length})</summary><p>${draft.selected.map(p=>esc(p.name)).join('، ')||'لم تحدد منسوبين بعد.'}</p></details>`:''}<div class="sig-pages"></div>`;document.body.appendChild(overlay);let closed=false,url=null;const close=()=>{closed=true;overlay.remove();document.removeEventListener('keydown',key);if(url)URL.revokeObjectURL(url);previousFocus?.focus()};const key=e=>{if(e.key==='Escape')close()};document.addEventListener('keydown',key);const closeButton=overlay.querySelector('[data-close]');closeButton.onclick=close;closeButton.focus();
- try{const bytes=providedBytes??(draft?draft.bytes:await readParts(d,final,collection));if(closed)return;
+async function viewer(d,final=false,draft=null){const previousFocus=document.activeElement;const overlay=document.createElement('section');overlay.className='sig-modal';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label',d.title);overlay.innerHTML=`<header><strong>${esc(d.title)}</strong><span data-status>جارٍ تحميل الملف…</span><a data-open-pdf hidden target="_blank" rel="noopener noreferrer">فتح PDF في تبويب جديد</a><a data-download hidden>تحميل PDF</a><button data-close>إغلاق العرض</button></header>${draft?`<details class="sig-draft-recipients"><summary>المنسوبون المحددون (${draft.selected.length})</summary><p>${draft.selected.map(p=>esc(p.name)).join('، ')||'لم تحدد منسوبين بعد.'}</p></details>`:''}<div class="sig-pages"></div>`;document.body.appendChild(overlay);let closed=false,url=null;const close=()=>{closed=true;overlay.remove();document.removeEventListener('keydown',key);if(url)URL.revokeObjectURL(url);previousFocus?.focus()};const key=e=>{if(e.key==='Escape')close()};document.addEventListener('keydown',key);const closeButton=overlay.querySelector('[data-close]');closeButton.onclick=close;closeButton.focus();
+ try{const bytes=draft?draft.bytes:await readParts(d,final);if(closed)return;
  const file=new Blob([bytes],{type:'application/pdf'});
  url=URL.createObjectURL(file);
  const openLink=overlay.querySelector('[data-open-pdf]');
  openLink.href=url;openLink.hidden=false;
  if(!draft){const a=overlay.querySelector('[data-download]');a.href=url;a.download=(final?'نهائي-':'')+d.fileName;a.hidden=false}
  await root.loadDocumentLibraries?.('pdfjsLib');
- if(!root.pdfjsLib)throw Error(draft?'تعذر تحميل عارض المعاينة؛ حدّث الصفحة':'يمكنك تحميل الملف لقراءته؛ تعذر تحميل العارض');pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';const pdf=await pdfjsLib.getDocument({data:bytes}).promise;let page=1;const renderNext=async()=>{const end=Math.min(page+9,pdf.numPages);for(;page<=end;page++){if(closed)return;const p=await pdf.getPage(page),viewport=p.getViewport({scale:1.3}),canvas=document.createElement('canvas');const outputScale=Math.min(2,Math.max(1.5,root.devicePixelRatio||1),Math.sqrt(4000000/(viewport.width*viewport.height)));canvas.width=Math.ceil(viewport.width*outputScale);canvas.height=Math.ceil(viewport.height*outputScale);canvas.style.width=viewport.width+'px';overlay.querySelector('.sig-pages').appendChild(canvas);await p.render({canvasContext:canvas.getContext('2d'),viewport,transform:[outputScale,0,0,outputScale,0,0]}).promise}overlay.querySelector('[data-status]').textContent=`${pdf.numPages} صفحة`;if(page>pdf.numPages){if(!draft&&collection==='signDocuments'){readFiles.add(d.id);if(selectedId===d.id)updateSignButton(d)}}else{const more=document.createElement('button');more.textContent='عرض الصفحات التالية';overlay.querySelector('.sig-pages').appendChild(more);more.onclick=async()=>{more.remove();try{await renderNext()}catch(err){overlay.querySelector('[data-status]').textContent=message(err)}}}};await renderNext();
+ if(!root.pdfjsLib)throw Error(draft?'تعذر تحميل عارض المعاينة؛ حدّث الصفحة':'يمكنك تحميل الملف لقراءته؛ تعذر تحميل العارض');pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';const pdf=await pdfjsLib.getDocument({data:bytes}).promise;let page=1;const renderNext=async()=>{const end=Math.min(page+9,pdf.numPages);for(;page<=end;page++){if(closed)return;const p=await pdf.getPage(page),viewport=p.getViewport({scale:1.3}),canvas=document.createElement('canvas');const outputScale=Math.min(2,Math.max(1.5,root.devicePixelRatio||1),Math.sqrt(4000000/(viewport.width*viewport.height)));canvas.width=Math.ceil(viewport.width*outputScale);canvas.height=Math.ceil(viewport.height*outputScale);canvas.style.width=viewport.width+'px';overlay.querySelector('.sig-pages').appendChild(canvas);await p.render({canvasContext:canvas.getContext('2d'),viewport,transform:[outputScale,0,0,outputScale,0,0]}).promise}overlay.querySelector('[data-status]').textContent=`${pdf.numPages} صفحة`;if(page>pdf.numPages){if(!draft){readFiles.add(d.id);if(selectedId===d.id)updateSignButton(d)}}else{const more=document.createElement('button');more.textContent='عرض الصفحات التالية';overlay.querySelector('.sig-pages').appendChild(more);more.onclick=async()=>{more.remove();try{await renderNext()}catch(err){overlay.querySelector('[data-status]').textContent=message(err)}}}};await renderNext();
  }catch(err){overlay.querySelector('[data-status]').textContent=message(err)}
 }
 function updateSignButton(d){const b=$('sigAcknowledge');if(b)b.disabled=busy||!readFiles.has(d.id)}
