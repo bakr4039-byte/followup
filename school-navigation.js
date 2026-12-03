@@ -20,7 +20,7 @@ new MutationObserver(schedule).observe(document.body,{subtree:true,childList:tru
 
 
 /* Load the school home from the existing shared navigation entry point. */
-(function(){if(typeof document==='undefined'||document.getElementById('schoolWorkspaceLoader'))return;const css=document.createElement('link');css.rel='stylesheet';css.href='school-workspace.css?v=20261110-1';document.head.append(css);const script=document.createElement('script');script.id='schoolWorkspaceLoader';script.src='school-workspace.js?v=20261110-1';document.head.append(script)})();
+(function(){if(typeof document==='undefined'||document.getElementById('schoolWorkspaceLoader'))return;const css=document.createElement('link');css.rel='stylesheet';css.href='school-workspace.css?v=20261110-1';document.head.append(css);const script=document.createElement('script');script.id='schoolWorkspaceLoader';script.src='school-workspace.js?v=personal-archive-20261203';document.head.append(script)})();
 
 
 /* Responsive shared sidebar: retains original controls, handlers and role gates. */
