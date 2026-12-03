@@ -1,6 +1,6 @@
 /* One role-filtered school home. Moves existing views; never changes stored records or permissions. */
 (function(root){'use strict';
-const policy={manager:['schedule','duty','assignments','signatures','accountability','accounts'],teacher:['schedule','duty','assignments','signatures','accountability'],employee:['followup','assignments','signatures','accountability'],staff:['schedule']};
+const policy={manager:['schedule','duty','assignments','signatures','accountability','accounts'],teacher:['schedule','duty','assignments','signatures','accountability','archive'],employee:['followup','assignments','signatures','accountability','archive'],staff:['schedule']};
 function allowed(role,key){return (policy[role]||[]).includes(key)}
 function embeddedSchedule(href,base){try{const u=new URL(href,base),b=new URL(base);if(u.origin!==b.origin||u.pathname!==new URL('index.html',b).pathname||!/^([0-4]|8)$/.test(u.searchParams.get('personal')||''))return null;u.searchParams.set('embedded','1');u.hash='';return u.href}catch(e){return null}}
 const api={allowed,embeddedSchedule,active:false};root.SchoolWorkspace=api;if(typeof module==='object')module.exports=api;if(!root.document)return;
@@ -24,10 +24,25 @@ function sync(){queued=false;if(!ensureHome())return;const current=role();if(!pe
 if(personal){if(teacher)teacherSchedule();else{const duty=$('myDutyPanel');duty?.remove();followup()}}
 panel('assignments',personal?'تكليفاتي':'التكليفات والاعتمادات','المطلوب أولًا، ثم قيد الاستكمال، ثم المكتمل والمحفوظ','asMain','vAssignments',personal);
 panel('signatures','التوقيعات والإقرارات','طلبات التوقيع وملفاتك المحفوظة','sigMain','vSignatures');
+if(personal){
+ const archive=$('myPersonnelArchive'),button=$('vMyArchive');
+ if(archive&&button){
+  const r=section('archive','أرشيفي','التعاميم والتكليفات والمساءلات الخاصة بحسابك');
+  const visible=allowed(current,'archive')&&!button.hidden;
+  if(r.d.hidden===visible)r.d.hidden=!visible;
+  move(archive,r.body);
+  button.dataset.workspaceKey='archive';
+  navFor(r,button,'أرشيفي');
+  if(!wired.has(r.d)){
+   r.d.addEventListener('toggle',()=>{if(r.d.open&&!r.d.hidden&&archive.hidden)button.click()});
+   wired.add(r.d);
+  }
+ }
+}
 if(personal){const acc=$('accSec');if(acc){const r=section('accountability','سجل مساءلاتي','المساءلات المتعلقة بحسابك والنسخ المحفوظة');move(acc,r.body);navFor(r,null,'مساءلاتي')}}else{panel('duty','المناوبات والجداول المدرسية','إدارة المناوبات والجدول والفصول في الصفحة نفسها','schoolMain','vSchoolDuty');const school=$('vSchoolSchedule'),dutyRegion=regions.get('duty');if(school&&dutyRegion)navFor(dutyRegion,'vSchoolSchedule','الجداول والفصول');panel('accountability','إدارة المساءلات','الرصد والقرارات والسجل المؤرشف','acDrawer','vAcc');panel('accounts','الحسابات والصلاحيات','إدارة المنسوبين وتوزيع مهام المتابعة','eaMain','vEmployeeAccounts')}
 for(const id of ['asBack','sigBack','acClose','eaBack','soBack']){const b=$(id);if(b&&b.closest('#schoolWorkspace')&&!b.hidden)b.hidden=true}
 // Keep any account-specific sections ordered even when their async data arrives later.
-const order=personal?(teacher?['schedule','duty','assignments','signatures','accountability']:['followup','assignments','signatures','accountability']):['duty','assignments','signatures','accountability','accounts'];for(let i=order.length-1;i>=0;i--){const r=regions.get(order[i]),next=regions.get(order[i+1]);if(r&&next&&r.d.nextElementSibling!==next.d)host.insertBefore(r.d,next.d)}
+const order=personal?(teacher?['schedule','duty','assignments','signatures','accountability','archive']:['followup','assignments','signatures','accountability','archive']):['duty','assignments','signatures','accountability','accounts'];for(let i=order.length-1;i>=0;i--){const r=regions.get(order[i]),next=regions.get(order[i+1]);if(r&&next&&r.d.nextElementSibling!==next.d)host.insertBefore(r.d,next.d)}
 }
 function schedule(){if(!queued){queued=true;queueMicrotask(sync)}}new MutationObserver(schedule).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});sync();
 })(typeof window==='undefined'?globalThis:window);
