@@ -29,7 +29,7 @@ const F=root.__FUACC;if(!teacherPage&&!F)return;
 const fs=()=>teacherPage?rawDb:firebase.firestore(),authObj=()=>teacherPage?auth:firebase.auth();
 const standalone=!teacherPage&&new URLSearchParams(location.search).get('view')==='signatures';
 const toast=t=>{const n=document.getElementById('sigMessage');if(n)n.textContent=t};
-let current=null,stop=null,list=[],people=[],filter='open',search='',personName='',busy=false,selectedId=null,detailStop=null,detailGeneration=0,readFiles=new Set();
+let sessionGeneration=0,current=null,stop=null,list=[],people=[],filter='open',search='',personName='',busy=false,selectedId=null,detailStop=null,detailGeneration=0,readFiles=new Set();
 const css=document.createElement('style');css.textContent=`
 .sig-page>:not(#gate):not(#sigMain):not(.sig-modal):not(#sigDrawDialog):not(#sigPdfHost):not(.html2canvas-container):not(script):not(style){display:none!important}
 #sigMain{background:var(--surface,#fff);padding:24px;border:1px solid var(--line,#ccd);border-radius:18px;margin:18px 0;direction:rtl;color:var(--ink,#18344b)}.sig-page #sigMain{position:fixed;inset:0;margin:0;border:0;border-radius:0;overflow:auto;z-index:30;padding:24px max(16px,4vw)}
@@ -72,6 +72,7 @@ function syncReminderReceipts(){if(!current)return;const key=current.key;const p
 const archiveNav=teacherPage?document.createElement('button'):null;
 const archivePanel=teacherPage?document.createElement('section'):null;
 if(archiveNav&&archivePanel){
+ archiveNav.id='vMyArchive';
  archiveNav.type='button';
  archiveNav.className='btn';
  archiveNav.textContent='أرشيفي';
@@ -86,7 +87,6 @@ if(archiveNav&&archivePanel){
  account?.prepend(archivePanel);
  archiveNav.onclick=()=>{
   if(!current?.profile)return;
-  if(!archivePanel.hidden){closeMyArchive();return;}
   showMyArchive(current);
  };
 }
@@ -130,10 +130,14 @@ async function showMyArchive(session){
    if(link?.active===true&&link.canonicalUid!==session.uid&&/^[A-Za-z0-9_-]{1,128}$/.test(link.canonicalUid||''))ids.push(link.canonicalUid);
    const col=db.collection('assignments');
    const q=await (ids.length===1?col.where('targetUids','array-contains',ids[0]):col.where('targetUids','array-contains-any',ids)).get();
-   return q.docs.map(x=>x.data()).filter(d=>ids.includes(d.ownerUid)&&['open','archived'].includes(d.status)).map(d=>({
-    kind:'تكليف',title:d.title,date:d.createdAt,
-    status:d.status==='archived'?'مؤرشف':(d.signedUids||(d.order||[]).slice(0,d.signedCount||0)).includes(d.ownerUid)?'تم التوقيع':'بانتظار التوقيع'
-   }));
+   return q.docs.flatMap(x=>{
+    const d=x.data();
+    if(!['open','archived'].includes(d.status)||!ids.some(uid=>d.targetUids?.includes(uid)))return [];
+    const signed=(d.signedUids||(d.order||[]).slice(0,d.signedCount||0)).some(uid=>ids.includes(uid));
+    if(!ids.includes(d.ownerUid)&&!signed)return [];
+    return [{kind:'تكليف',title:d.title,date:d.createdAt,
+     status:d.status==='archived'?'مؤرشف':signed?'تم التوقيع':'قيد استكمال التوقيعات'}];
+   });
   })(),
   (async()=>{
    if(!A||!ownName)throw Error('Accountability profile unavailable');
@@ -488,6 +492,6 @@ async function archive(d,receipts){if(busy)return;if(d.targetKeys.some(k=>!recei
  }))throw Error('تغير أحد التوقيعات أثناء تجهيز الأرشيف؛ أعد المحاولة.');
  tx.update(ref,{status:'archived',archivedAt:firebase.firestore.FieldValue.serverTimestamp(),archivedBy:current.uid,finalHash:await hash(bytes),finalChunkCount:Math.ceil(bytes.length/CHUNK),finalSize:bytes.length})});filter='archived';paint();toast('تمت الأرشفة وحفظ النسخة النهائية');showDetail(d.id);
  }catch(err){toast(message(err));if(b)b.disabled=false}finally{busy=false}}
-async function start(user,role){reset();if(!user)return;try{let key,admin=false,profile=null;if(teacherPage){const snap=await fs().doc((root.EmployeePortal?'employeeProfiles/':'teacherProfiles/')+user.uid).get();if(!snap.exists||snap.data().active!==true||(!user.managerAccess&&snap.data().loginDisabled===true))return;profile=snap.data();key=root.EmployeePortal?'e:'+profile.name:'t:'+profile.scheduleName}else{if(role==null)return;if(role===8){if(standalone)main.hidden=false;toast('طلبات التوقيع غير متاحة لحساب عرض التقارير. ادخل بحساب المنسوب الموجّه إليه الطلب.');return;}key='s:'+role;admin=role===-1}if(authObj().currentUser?.uid!==user.uid)return;current={uid:user.uid,actorUid:user.actorUid||user.uid,managerAccess:!!user.managerAccess,key,admin,profile};if(archiveNav)archiveNav.hidden=false;if(nav)nav.hidden=false;$('sigNew').hidden=!admin;$('sigCircularNew').hidden=!admin;if(teacherPage||standalone)main.hidden=false;if(admin)refreshPeople();const col=fs().collection('signDocuments');const query=admin?col:col.where('targetKeys','array-contains',key);stop=query.onSnapshot(s=>{list=s.docs.map(x=>({id:x.id,...x.data()})).filter(d=>d.status!=='uploading').sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));paint();if(selectedId)showDetail(selectedId)},err=>toast(message(err)))}catch(err){toast(message(err))}}
+async function start(user,role){const turn=++sessionGeneration;reset();if(!user)return;try{let key,admin=false,profile=null;if(teacherPage){const snap=await fs().doc((root.EmployeePortal?'employeeProfiles/':'teacherProfiles/')+user.uid).get();if(!snap.exists||snap.data().active!==true||(!user.managerAccess&&snap.data().loginDisabled===true))return;profile=snap.data();key=root.EmployeePortal?'e:'+profile.name:'t:'+profile.scheduleName}else{if(role==null)return;if(role===8){if(standalone)main.hidden=false;toast('طلبات التوقيع غير متاحة لحساب عرض التقارير. ادخل بحساب المنسوب الموجّه إليه الطلب.');return;}key='s:'+role;admin=role===-1}if(turn!==sessionGeneration||authObj().currentUser?.uid!==user.uid)return;current={uid:user.uid,actorUid:user.actorUid||user.uid,managerAccess:!!user.managerAccess,key,admin,profile};if(archiveNav)archiveNav.hidden=false;if(nav)nav.hidden=false;$('sigNew').hidden=!admin;$('sigCircularNew').hidden=!admin;if(teacherPage||standalone)main.hidden=false;if(admin)refreshPeople();const col=fs().collection('signDocuments');const query=admin?col:col.where('targetKeys','array-contains',key);stop=query.onSnapshot(s=>{list=s.docs.map(x=>({id:x.id,...x.data()})).filter(d=>d.status!=='uploading').sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));paint();if(selectedId)showDetail(selectedId)},err=>{if(turn===sessionGeneration)toast(message(err))})}catch(err){if(turn===sessionGeneration)toast(message(err))}}
 if(teacherPage){authObj().onAuthStateChanged(user=>start(user))}else{let marker='',rosterMarker='';setInterval(()=>{if(!firebase.apps.length)return;const u=authObj().currentUser,role=F.state.role;const roster=JSON.stringify([F.state.names,F.state.mnames,F.state.employeeDirectory]);if(roster!==rosterMarker){rosterMarker=roster;if(current?.admin&&!$('sigForm').hidden)refreshPeople()}const next=(u?.uid||'')+'|'+String(role);if(next===marker)return;marker=next;start(u,role)},700)}
 })(window);
