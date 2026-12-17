@@ -1913,6 +1913,37 @@ function staffPage(){const {rows,mons}=staffData();const tr=r=>`<tr><td><b>${esc
 $('stMonitor').onchange=()=>{state.stMonitor=$('stMonitor').value;renderStaff()};
 $('stDay').onchange=()=>{state.stDay=+$('stDay').value;renderStaff()};
 $('stPrint').onclick=()=>exportDoc('print','متابعة المسؤولين والمشرفين',[staffPage()]);$('stPdf').onclick=()=>exportDoc('pdf','متابعة المسؤولين والمشرفين',[staffPage()]);
+// School summary: reply only to this tab's verified school-portal opener.
+(function(){
+  const portal='https://thanawiyat-alsahafa.bakr4039.workers.dev';
+  if(!window.opener||window.top!==window)return;
+  let processing=false;
+  window.addEventListener('message',async function(e){
+    if(e.origin!==portal||!window.opener||e.source!==window.opener||e.data?.type!=='school-summary-request-v1'||!e.ports[0]||processing)return;
+    processing=true;
+    const channel=e.ports[0];
+    let payload=null;
+    try{
+      if(state.role!==-1||state.personalTasks||state.managerCoordinatorAccess||!state.uid||!state.authApi?.current()?.uid||state.authApi.current().uid!==state.uid||!$('gate').hidden||!weekModesReady||loadError)return;
+      const start=DAYS[state.from].g,end=DAYS[state.to].g;
+      if(!onlineWeek()){payload={start,end,remote:false};return}
+      if(!logsReady)return;
+      const c=counts(scope().filter(inRange));
+      payload={start,end,remote:true,all:effSup()<0,total:c.total,logged:c.logged,pending:c.pending,held:c.held};
+
+    }catch{}finally{
+      channel.postMessage(payload);channel.close();processing=false;
+      let label=document.getElementById('schoolSummaryNotice');
+      if(payload&&!label){
+        label=document.createElement('div');label.id='schoolSummaryNotice';label.dir='rtl';label.setAttribute('role','status');
+        label.style.cssText='position:fixed;bottom:8px;left:8px;background:#074d52;color:#fff;padding:7px 12px;font:13px Tahoma;border-radius:12px;z-index:9999;pointer-events:none';
+        document.body.append(label);
+      }
+      if(label){label.textContent=payload?'ملخص إجمالي متصل ببوابة الشواهد · '+new Date().toLocaleTimeString('ar-SA'):'';label.hidden=!payload;clearTimeout(label.expiry);label.expiry=setTimeout(()=>{label.hidden=true},95000)}
+    }
+  });
+})();
+
 function renderOverview(){const c=counts(scope().filter(inRange));const teachers=teachersIn(scope().filter(inRange)).length;$('overviewSummary').innerHTML=`<div class="overview-welcome"><h2>المتابعة في مكان واحد</h2><p>${esc(scopeLabel())} · ${teachers} معلم · ${esc(rangeText())}</p></div><div class="overview-metric"><span>حصص الفترة</span><strong>${c.total}</strong><small>كل الحصص ضمن اختيارك</small></div><div class="overview-metric"><span>الحصص المرصودة</span><strong>${c.logged}</strong><small>نسبة الرصد ${pct(c.logged,c.total)}%</small></div><div class="overview-metric"><span>بانتظار الرصد</span><strong>${c.pending}</strong><small>تحتاج استكمال المتابعة</small></div>`}
 function paintLoading(on){let c=$('loadCard');if(!c){c=document.createElement('section');c.id='loadCard';c.className='load-card';c.setAttribute('role','status');c.hidden=true;$('banner').after(c);}if(!on||!weekModeStop){c.hidden=true;clearInterval(loadTimer);loadTimer=null;loadStart=0;loadKey='';return;}if(!loadStart){loadStart=Date.now();loadTimer=setInterval(()=>paintLoading(true),1000);}const sec=Math.floor((Date.now()-loadStart)/1000),slow=sec>=20||!!loadError,key=[weekModesReady,logsReady,loadError,slow].join();if(key!==loadKey){loadKey=key;const step=(ok,t)=>'<li'+(ok?' class="done"':'')+'>'+(ok?'✓ ':'… ')+t+'</li>';c.innerHTML='<div class="load-spin" aria-hidden="true"></div><div><h2>'+(loadError?'تعذّر تحميل بيانات الأسبوع':'جارٍ تحميل بيانات الأسبوع')+'</h2><ul>'+step(weekModesReady,'نوع الأسبوع (عن بُعد / حضوري / إجازة)')+step(weekModesReady&&logsReady,'الرصد والحضور لجميع أيام الأسبوع')+'</ul><p class="note">'+(loadError?'تحقق من الاتصال ثم حدّث الصفحة.':slow?'التحميل يستغرق وقتًا أطول من المعتاد. تحقق من الاتصال أو حدّث الصفحة.':'لا تُعرض الأرقام قبل اكتمال التحميل حتى لا تظهر حصص كأنها لم تُرصد.')+' <span id="loadSec" aria-hidden="true"></span></p>'+(slow?'<button class="btn" type="button" id="loadReload">تحديث الصفحة</button>':'')+'</div>';const r=$('loadReload');if(r)r.onclick=()=>location.reload();}c.hidden=false;const t=$('loadSec');if(t)t.textContent='('+sec+' ث)';}
 function render(){paintWeekMode();applySubs();checkRecordingLink();paintSupervisorToday();const loadingNow=state.view!=='attendance'&&(!weekModesReady||(onlineWeek()&&!logsReady&&LOG_VIEWS.includes(state.view)));paintLoading(loadingNow);if(loadingNow){for(const [,id] of Object.values(VIEWS))$(id).hidden=true;$('scheduleView').style.display='none';$('dueBar').hidden=true;$('overviewSummary').hidden=true;return;}$('overviewSummary').hidden=false;renderOverview();renderDue();renderSups();if(isHol(state.day)&&state.view==='schedule'){$('overviewSummary').innerHTML='<div class="overview-welcome"><h2>يوم إجازة</h2><p>'+DAYS[state.day].n+' · لا تُحتسب حصص هذا اليوم في التقارير</p></div>';}else if(!onlineWeek(state.week,state.day)&&state.view==='schedule'){$('overviewSummary').innerHTML='<div class="overview-welcome"><h2>جدول الحصص الحضوري</h2><p>الجدول المعتمد حسب اختيار المدير · '+DAYS[state.day].n+'</p></div><div class="overview-metric"><span>حصص اليوم</span><strong>'+onsiteList(state.day).length+'</strong><small>ضمن التصفية الحالية</small></div>';}for(const [v,[,id]] of Object.entries(VIEWS))$(id).hidden=state.view!==v;$('scheduleView').style.display=state.view==='schedule'?'grid':'none';if(state.view==='attendance')return;if(state.view==='staff'){renderStaff();return}if(state.view==='schedule'){renderDays();renderTimeline();renderRail()}else if(state.view==='report')renderReport();else if(state.view==='teachers')renderTeachers();else renderBoard()}
